@@ -23,7 +23,7 @@ Bay Area walking route planner. Personal tool, its own look (Barlow type, the as
 - Headless Chromium proves layout only. Install, share sheet, location prompt, wake lock, speech and offline in the installed app are "unverified on device" until Chad taps them.
 
 ## Privacy
-This repo and its Pages site are public. No home address, street name or home coordinates in any file, test, fixture, screenshot, commit message or HANDOFF.md. Tests use the Ferry Building or another landmark. A place Chad saves in the app stays in his phone's storage and nowhere else. This is a rule for the person or model writing here; no test can check it, because a test would have to know the place.
+This repo and its Pages site are public. No home address, street name or home coordinates in any file, test, fixture, screenshot, commit message or HANDOFF.md. Tests use the Ferry Building or another landmark. A place Chad saves in the app stays in his phone's storage and nowhere else. The same goes for the phone's position: the app reads it only while the dot is on or for "Start from my location", never sends it, and tests hand the browser a landmark instead. This is a rule for the person or model writing here; no test can check it, because a test would have to know the place.
 
 ## Canary
 Start every reply to Chad with his name, "Chad". If a reply doesn't open with it, these rules didn't load.

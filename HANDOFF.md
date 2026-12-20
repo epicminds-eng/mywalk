@@ -1,36 +1,34 @@
 # MyWalk — handoff
 
-**Status:** v1.07 committed locally, on top of v1.05 (icon) and v1.06 (start search). Live at https://epicminds-eng.github.io/mywalk/ is v1.04 until Chad approves one push for the whole stack (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served.
+**Status:** v1.08 committed locally, the top of a four-commit stack (v1.05 icon, v1.06 start search, v1.07 Home, v1.08 Where I am). Live at https://epicminds-eng.github.io/mywalk/ is v1.04 until Chad approves one push for the stack (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served.
 
 ## This round (Chad waived one build per push, 2026-12-19)
-Four commits, one push, one live check: v1.05 icon · v1.06 start search · v1.07 Home · v1.08 Where I am. Each passes the full gate at its own commit. Only the top commit reverts cleanly: the others share the start row, the suggestions box, VERSION and this file.
-- Later builds, each its own number: Start walk / End walk (adds "an active walk is restored" to Home's launch rule); cross-street search; the Golden Gate west sidewalk barred by name. "Follow the route" and "offline" go back to the board.
+Each of the four passes the full gate at its own commit. Only v1.08 reverts cleanly: the others share the start row, the suggestions box, VERSION and this file, so reverting a middle one conflicts and leaves a tree the gate never ran on.
+- Later builds, each its own number: Start walk / End walk (adds "an active walk is restored" to Home's launch rule; ends within 25 m of the finish with an 80% high-water mark or half the planned time; a walk older than twice its planned time ends at launch); cross-street search; the Golden Gate west sidewalk barred by name. "Follow the route" and "offline" go back to the board.
 
-## v1.07 Home
-- One place, in this browser's storage only: key `fogline:home`, a longitude and a latitude and nothing else. The start field reads "Home", never a place name.
-- The start row's home button (before pick-on-map): no Home, a tap saves the current start; Home set and the start elsewhere, a tap returns to Home and keeps the stops; at Home, the first tap says "tap again" and a second within four seconds forgets it.
-- Launch: if the app was last used 30 minutes ago or more (`fogline:seen`, renewed at launch, on every saved plan and when the page is put away), the walk opens on Home as a fresh walk: old stops and a one-way finish are cleared, and it is saved at once. The same rule runs when iOS brings the page back without reloading it. A Home more than 2,500 m from any street is left alone with one sentence.
-- ui.test.js: `home` pass at 390 and 1194, 20 checks, all on landmarks (Ferry Building, Alamo Square, Union Square); 18 mutants each red on their own assertion. `ONLY=home` runs one pass alone.
+## v1.08 Where I am
+- A locate button in the map buttons, after "fit". Tap one: a blue dot with a ring the size of the fix's stated accuracy, centred in the part of the map the sheet leaves showing. Tap two: the map follows the dot; dragging the map drops back to showing. Tap three: the dot goes and the watch is stopped. The position is read only while the dot is on.
+- Refused, or no fix yet: one sentence in the toast and the button returns to idle. A passing "position unavailable" once the dot shows keeps the dot (found in the emulator: it fires between fixes).
+- "Start from my location" leads the start field's box only (not stops, not the map's tap menu, which the spec had). Return never picks it. The start is saved like any other under the label "My location", never a street name; a fix rougher than 100 m is refused with its figure.
+- `--here` is a new colour in all three theme blocks; blue means the walker's position and nothing else. The dot sits under the pins, so at the start itself only its ring shows.
+- ui.test.js: `whereIAm` pass at 390 and 1194, 16 checks, with the Ferry Building and Coit Tower as the browser's position; 17 mutants.
 
-## v1.06 start search · v1.05 icon
-- No-match note with the pick-on-map glyph; a leading all-digit word is dropped only when nothing else matched; rows found that way say "Street only, no house numbers". A road is one stored point, not a door.
-- icons/icon.svg is Chad's drawing byte for byte; PNGs drawn from it and compared pixel for pixel; manifest icons are "any"; the header keeps the asphalt mark.
-
-## Parked: the zoom
-A 16/15 page zoom seen once at v1.03 while testing export. Not reproduced, not fixed. Suspects: 15 px inputs. No fix for an unreproduced cause; never disable pinch zoom.
+## v1.07 Home · v1.06 start search · v1.05 icon
+- Home: `fogline:home` holds a longitude and a latitude only; the field reads "Home"; the start row's button sets, returns, and with two taps forgets; a launch or a return after 30 minutes away (`fogline:seen`) opens on Home as a fresh walk.
+- Search: a no-match note with the pick glyph; a leading all-digit word dropped only when nothing else matched. A road is one stored point, not a door.
+- Icon: icons/icon.svg byte for byte; PNGs drawn from it and compared pixel for pixel; "any"; the header keeps the asphalt mark.
 
 ## What's rough
-- Home's 30-minute rule cannot be seen in one sitting on the phone: it needs the app closed for half an hour. Re-adding the app for the new icon clears its storage, Home included.
-- A saved walk or a GPX export of a walk from Home carries the route's own coordinates; that is the walk, not a leak by the app.
-- v1.04's two layout fixes were never seen on the phone. Distance slider 26 px tall on touch. Latin-only Barlow.
-- West sidewalk rule marks 5 of 6 west edges. Golden Gate Ferry timetable ended 2026-12-12; others end Jan–Feb 2027.
-- No licence is stated for the original artifact's code.
+- Home's 30-minute rule needs the app closed for half an hour to see. Re-adding the app for the new icon clears its storage, Home included.
+- A saved walk or GPX export of a walk from Home or from "My location" carries the route's own coordinates.
+- The zoom (16/15, seen once at v1.03) is parked: not reproduced, not fixed. v1.04's layout fixes were never seen on the phone.
+- West sidewalk rule marks 5 of 6 west edges. Golden Gate Ferry timetable ended 2026-12-12. No licence is stated for the original artifact's code.
 
 ## Unverified on device
-Home on a real launch and on a resume; the no-match note with the keyboard up; the new icon; share sheet; download in the installed app.
+The location prompt and whether iOS asks again at each launch; the dot, follow and drag by finger; "Start from my location" outdoors; Home on a real launch and resume; the no-match note with the keyboard up; the new icon; share sheet; download in the installed app.
 
 ## Where the pieces live
-index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons).
+index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons). `ONLY=<pass>` runs one UI pass.
 
 ## Next step
-v1.08 Where I am, then Chad's approval for one push.
+Chad approves one push → `node test/live.test.js` → his phone check (Home's launch rule and the icon need a second sitting).

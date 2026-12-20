@@ -192,7 +192,7 @@ async function pageWidth(browser, server, width) {
 }
 
 // start search (v1.06): a quiet no-match note that points at pick-on-map, and a leading house number dropped only when nothing else matched.
-// Landmarks and public street names only.
+// Landmarks and public street names only. "Start from my location" (v1.08) is not a search result and is left out of the rows here.
 async function startSearch(browser, server, width) {
   console.log(`\n== start search (${width} wide)`);
   const { ctx, page, planned, errs } = await open(browser, server, VIEWS[width]);
@@ -201,7 +201,7 @@ async function startSearch(browser, server, width) {
     return page.evaluate(() => {
       const b = document.querySelector('#sugg'), p = document.querySelector('#panel').getBoundingClientRect(); if (!b) return { open: false, rows: [], none: false, hd: '' };
       const r = b.getBoundingClientRect(), n = b.querySelector('.none');
-      return { open: true, rows: [...b.querySelectorAll('button')].map((x) => x.innerText.replace(/\s+/g, ' ').trim()), hd: (b.querySelector('.hd') || {}).textContent || '', none: !!n, pick: !!(n && n.querySelector('use[href="#i-pick"]')), noneIsButton: !!(n && n.closest('button')), whole: !n || [...n.querySelectorAll('span')].every((sp) => sp.scrollWidth <= sp.clientWidth + 1), inside: r.left >= p.left - 0.5 && r.right <= p.right + 0.5 && (!n || n.getBoundingClientRect().height > 0) };
+      return { open: true, rows: [...b.querySelectorAll('button:not([data-here])')].map((x) => x.innerText.replace(/\s+/g, ' ').trim()), hd: (b.querySelector('.hd') || {}).textContent || '', none: !!n, pick: !!(n && n.querySelector('use[href="#i-pick"]')), noneIsButton: !!(n && n.closest('button')), whole: !n || [...n.querySelectorAll('span')].every((sp) => sp.scrollWidth <= sp.clientWidth + 1), inside: r.left >= p.left - 0.5 && r.right <= p.right + 0.5 && (!n || n.getBoundingClientRect().height > 0) };
     });
   };
   const startValue = () => page.evaluate(() => document.querySelector('#in-start').value);
@@ -226,7 +226,7 @@ async function startSearch(browser, server, width) {
   const e = await type('');
   ok(e.rows.length > 0 && !e.none, 'an empty field still offers the popular starts and no note');
   const typed = '123 Market St'; await type(typed);
-  if (await page.$('#sugg button')) await page.click('#sugg button');
+  if (await page.$('#sugg button:not([data-here])')) await page.click('#sugg button:not([data-here])');
   // the field keeps the typed text until the start is set; wait for the label that replaces it
   const picked = await page.waitForFunction(([was, t]) => { const v = document.querySelector('#in-start').value; return v && v !== was && v !== t ? v : false; }, [before, typed], { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
   ok(/market/i.test(picked) && !picked.includes('123'), `picking that row starts the walk on the street, with no number in the field ("${picked}")`);
@@ -343,6 +343,85 @@ async function home(browser, server, width) {
   await o.ctx.close();
 }
 
+// Where I am (v1.08): a locate button in the map buttons, a dot with an accuracy ring, follow on a second tap, and "Start from my location".
+// The browser is handed a landmark as its position; no real position is ever read.
+async function whereIAm(browser, server, width) {
+  console.log(`\n== where I am (${width} wide)`);
+  Object.assign(LANDMARK, { coit: [-122.4058, 37.8024] });
+  const geo = (k, accuracy) => ({ longitude: LANDMARK[k][0], latitude: LANDMARK[k][1], accuracy: accuracy === undefined ? 40 : accuracy });
+  const storage = { 'fogline:plan': { v: 4, dist: TARGET_MI * MI }, 'fogline:ui': { hint: true } };
+  const counted = () => { const g = navigator.geolocation, w = g.watchPosition.bind(g), c = g.clearWatch.bind(g); window.__geo = { watch: 0, clear: 0 }; g.watchPosition = (...a) => { window.__geo.watch++; return w(...a); }; g.clearWatch = (id) => { window.__geo.clear++; return c(id); }; };
+  const see = (page) => page.evaluate(() => {
+    const b = document.querySelector('#bhere'), m = document.querySelector('.mk.here'), pin = document.querySelector('.mk.s'), mid = (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; };
+    const mw = document.querySelector('#mapwrap').getBoundingClientRect(), p = document.querySelector('#panel').getBoundingClientRect(), phone = matchMedia('(max-width: 820px)').matches, fit = document.querySelector('#bfit');
+    const g = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    return { state: b ? b.dataset.state : null, pressed: b ? b.getAttribute('aria-pressed') : null, afterFit: !!b && b.previousElementSibling === fit && !!b.closest('#mapctl'), size: b ? mid(b) : null, fitSize: mid(fit), coarse: matchMedia('(pointer: coarse)').matches, tap: parseFloat(css('--tap')),
+      dot: m ? mid(m) : null, ring: m ? m.querySelector('i').getBoundingClientRect().width : 0, pin: pin ? mid(pin) : null,
+      want: phone ? { x: mw.left + mw.width / 2, y: mw.top + (mw.height - Math.min(p.height, mw.height * 0.6)) / 2 } : { x: p.right + (mw.right - p.right) / 2, y: mw.top + mw.height / 2 },
+      geo: window.__geo || null, toast: document.querySelector('#toast').textContent, field: document.querySelector('#in-start').value, plan: g('fogline:plan'), cards: document.querySelectorAll('#cards .card').length, here: css('--here'), bg: css('--bg') };
+  });
+  const until = async (page, f, ms) => { const t0 = Date.now(); let s; while (Date.now() - t0 < (ms || 10000)) { s = await see(page); if (f(s)) return s; await page.waitForTimeout(200); } return s; };
+  const near = (a, b, px) => !!a && !!b && Math.abs(a.x - b.x) <= px && Math.abs(a.y - b.y) <= px;
+
+  let o = await seeded(browser, server, Object.assign({}, VIEWS[width], { geolocation: geo('ferry'), permissions: ['geolocation'] }), storage, counted);
+  if (!await o.ready() || !(await see(o.page)).state) { ok(false, 'the page planned its first routes and has a locate button'); await o.ctx.close(); return; }
+  const page = o.page, a = await see(page);
+  ok(a.afterFit && a.state === 'idle' && a.pressed === 'false' && !a.dot && (a.coarse ? a.size.w >= a.tap && a.size.h >= a.tap : a.size.w === a.fitSize.w && a.size.h === a.fitSize.h), 'the locate button sits in the map buttons straight after "fit", idle, the size of its neighbours, and no dot shows');
+  await page.emulateMedia({ colorScheme: 'dark' }); const dark = await see(page); await page.emulateMedia({ colorScheme: 'light' });
+  ok(!!a.here && !!dark.here && a.here !== dark.here && a.here !== a.bg && dark.here !== dark.bg, `the dot has its own colour in the light and the dark theme (${a.here}, ${dark.here})`);
+
+  await page.click('#bhere'); const b = await until(page, (s) => s.state === 'on' && !!s.dot); await page.waitForTimeout(900); const b2 = await see(page);
+  ok(b.state === 'on' && near(b2.dot, b2.want, 40) && b2.pressed === 'false', `one tap shows the dot and centres the map on it in the part the sheet leaves showing (dot ${b2.dot ? Math.round(b2.dot.x) + ',' + Math.round(b2.dot.y) : 'none'}, wanted ${Math.round(b2.want.x)},${Math.round(b2.want.y)})`);
+  ok(b2.ring > 20 && b2.ring < 90, `a ring shows how rough the fix is, drawn to the map's scale (${Math.round(b2.ring)} px for 40 m)`);
+  await shot(page, `here-${width}.png`);
+  await o.ctx.setGeolocation(geo('coit')); await until(page, (s) => !!s.dot && !near(s.dot, b2.dot, 25), 8000);
+  await page.waitForTimeout(1200); const c = await see(page); // read again once any map movement would have finished
+  ok(c.state === 'on' && !!c.dot && !near(c.dot, b2.dot, 25) && near(c.pin, b2.pin, 2), 'while only showing, the dot moves with the phone and the map stays where it was (the browser reports "position unavailable" between the two fixes; the dot must survive that)');
+  await page.click('#bhere'); const d = await until(page, (s) => s.pressed === 'true' && near(s.dot, s.want, 40), 8000);
+  await o.ctx.setGeolocation(geo('ferry')); await page.waitForTimeout(700); const e = await until(page, (s) => near(s.dot, s.want, 40) && !near(s.pin, d.pin, 25), 8000);
+  ok(d.pressed === 'true' && near(d.dot, d.want, 40) && near(e.dot, e.want, 40) && !near(e.pin, d.pin, 25), 'a second tap follows: the map re-centres on the dot each time the phone moves');
+  const mx = Math.round(e.want.x), my = Math.round(e.want.y) - 60;
+  await page.mouse.move(mx, my); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(mx - i * 12, my - i * 6); await page.mouse.up();
+  const f = await until(page, (s) => s.pressed === 'false', 5000);
+  ok(f.state === 'on' && f.pressed === 'false' && !!f.dot, 'dragging the map stops the following and keeps the dot');
+  await page.click('#bhere'); await until(page, (s) => s.pressed === 'true', 5000); await page.click('#bhere'); const g = await until(page, (s) => s.state === 'idle', 5000);
+  ok(g.state === 'idle' && !g.dot && g.geo && g.geo.watch >= 1 && g.geo.clear === g.geo.watch, `a tap while following puts the dot away and stops asking the phone where it is (${g.geo ? g.geo.watch + ' started, ' + g.geo.clear + ' stopped' : 'not counted'})`);
+
+  await page.click('#in-start'); await page.waitForSelector('#sugg', { timeout: 5000 }).catch(() => {});
+  const lead = await page.evaluate(() => { const first = document.querySelector('#sugg > *'); return { here: !!first && first.matches('button[data-here]'), text: first ? first.textContent.trim() : '' }; });
+  if (lead.here) await page.click('#sugg [data-here]');
+  const h = await until(page, (s) => s.field === 'My location', 10000); await page.waitForTimeout(600); const h2 = await see(page);
+  ok(lead.here && /^Start from my location$/.test(lead.text), '"Start from my location" is the first thing in the start field\'s box');
+  ok(h.field === 'My location' && metres(h2.plan && h2.plan.start, ...LANDMARK.ferry) < 300 && h2.plan.start.label === 'My location', 'picking it starts the walk at the phone\'s position under the label "My location", never a street name');
+  await o.ready();
+  await page.click('#in-start'); await page.fill('#in-start', 'market str'); await page.waitForTimeout(250); await page.keyboard.press('Enter');
+  const k = await until(page, (s) => s.field !== 'market str' && s.field !== 'My location', 10000);
+  ok(/market street/i.test(k.field), `Return picks the first place found, never "Start from my location" by itself ("${k.field}")`);
+  await o.ready();
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250); // close any box left open, so it cannot sit over the button
+  await page.click('#addstop'); await page.waitForSelector('#sugg', { timeout: 5000 }).catch(() => {});
+  const via = await page.evaluate(() => ({ rows: document.querySelectorAll('#sugg button').length, here: document.querySelectorAll('#sugg [data-here]').length }));
+  ok(via.rows > 0 && via.here === 0, 'a stop along the way is not offered "Start from my location"');
+  ok(o.errs.length === 0, 'showing, following and starting from the position log no error' + (o.errs.length ? ': ' + o.errs[0] : ''));
+  await o.ctx.close();
+
+  // location refused, no fix, and a fix too rough to use: each is one sentence, and planning carries on
+  const fake = (code, acc) => `(() => { const err = (ok, bad) => setTimeout(() => (${code} ? bad && bad({ code: ${code}, message: 'test' }) : ok({ coords: { latitude: ${LANDMARK.ferry[1]}, longitude: ${LANDMARK.ferry[0]}, accuracy: ${acc || 0} } })), 30); Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { watchPosition: (ok, bad) => { err(ok, bad); return 7; }, getCurrentPosition: err, clearWatch: () => {} } }); })()`;
+  o = await seeded(browser, server, VIEWS[width], storage, fake(1)); await o.ready(); const before = (await see(o.page)).field;
+  await o.page.click('#bhere'); const r1 = await until(o.page, (s) => /Location is off/.test(s.toast), 5000);
+  await o.page.click('#in-start'); await o.page.click('#sugg [data-here]').catch(() => {}); await o.page.waitForTimeout(500); const r2 = await see(o.page);
+  ok(/Location is off/.test(r1.toast) && r1.state === 'idle' && !r1.dot && r1.cards > 0 && r2.field === before && o.errs.length === 0, 'with location refused, one sentence says so, the button goes back to idle, the start is untouched and the routes stay');
+  await o.ctx.close();
+  o = await seeded(browser, server, VIEWS[width], storage, fake(3)); await o.ready();
+  await o.page.click('#bhere'); const n1 = await until(o.page, (s) => /No location fix/.test(s.toast), 5000);
+  ok(/No location fix/.test(n1.toast) && n1.state === 'idle' && !n1.dot && o.errs.length === 0, 'with no fix to be had, a different sentence says so and the button goes back to idle');
+  await o.ctx.close();
+  o = await seeded(browser, server, VIEWS[width], storage, fake(0, 500)); await o.ready(); const was = (await see(o.page)).field;
+  await o.page.click('#in-start'); await o.page.click('#sugg [data-here]').catch(() => {}); const q = await until(o.page, (s) => /500 m/.test(s.toast), 5000);
+  ok(/only good to about 500 m/.test(q.toast) && q.field === was, 'a fix good only to 500 m is refused as a start, with the figure in the sentence');
+  await o.ctx.close();
+}
+
 (async () => {
   const server = await serve(ROOT), browser = await launch();
   // one pass per line, so a build's pass can be added or taken out without touching its neighbours
@@ -360,6 +439,8 @@ async function home(browser, server, width) {
     if (want('startSearch')) await startSearch(browser, server, 1194);
     if (want('home')) await home(browser, server, 390);
     if (want('home')) await home(browser, server, 1194);
+    if (want('whereIAm')) await whereIAm(browser, server, 390);
+    if (want('whereIAm')) await whereIAm(browser, server, 1194);
   } finally { await browser.close(); await server.close(); }
   const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');
