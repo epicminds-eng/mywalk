@@ -18,6 +18,8 @@ async function run(width, browser, server) {
   const probe = (u) => /\/favicon\.ico$/.test(u || '');
   page.on('console', (m) => { if (m.type() === 'error' && !probe((m.location() || {}).url)) errs.push(m.text().slice(0, 200)); });
   page.on('pageerror', (e) => errs.push('page error: ' + String(e).slice(0, 200)));
+  const origin = new URL(server.url).origin, away = [];
+  page.on('request', (r) => { const u = r.url(); if (!u.startsWith(origin + '/') && !/^(data|blob|about):/.test(u)) away.push(u.slice(0, 120)); });
   await ctx.addInitScript((d) => { try { localStorage.setItem('fogline:plan', JSON.stringify({ v: 4, dist: d })); } catch (e) {} }, TARGET_MI * MI);
   await page.goto(server.url, { waitUntil: 'domcontentloaded' });
 
@@ -51,6 +53,9 @@ async function run(width, browser, server) {
   ok(v.attrib.includes('OpenStreetMap') && v.attrib.includes('Protomaps') && v.fineLinks.includes('OpenStreetMap') && v.fineLinks.includes('Protomaps'), 'OpenStreetMap and Protomaps are credited on the map and in About');
   ok(v.sw <= v.iw, `no sideways scroll (${v.sw} wide in a ${v.iw} window)`);
   ok(v.canvas && v.canvas[0] > 0 && v.canvas[1] > 0, 'the map canvas is on the page with a size');
+  const fams = await page.evaluate(async () => { await document.fonts.ready; return [...new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/["']/g, '')))]; });
+  ok(['Barlow', 'Barlow Condensed', 'Barlow Semi Condensed'].every((f) => fams.includes(f)), `Barlow, Barlow Condensed and Barlow Semi Condensed are loaded (${fams.join(', ') || 'none'})`);
+  ok(away.length === 0, 'the page asks no other host for anything' + (away.length ? ': ' + [...new Set(away)].slice(0, 3).join(' | ') : ''));
 
   if (process.env.SHOTS) { const dir = path.join(__dirname, 'shots'); fs.mkdirSync(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, `ui-${width}.png`) }); console.log('  shot ', path.join('test', 'shots', `ui-${width}.png`)); }
   ok(errs.length === 0, 'no console or page errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
@@ -63,6 +68,9 @@ async function run(width, browser, server) {
   const bad = server.hits.filter((h) => h.code !== 200 && h.url !== '/favicon.ico');
   console.log('\n== requests');
   ok(server.hits.some((h) => h.url.startsWith(BASE + 'd/') && h.code === 200), 'the app fetched its data from d/ under ' + BASE);
+  const got = (re) => server.hits.some((h) => h.code === 200 && h.url.startsWith(BASE) && re.test(h.url.slice(BASE.length)));
+  ok(got(/^js\/engine\.js$/), 'the routing worker was started from js/engine.js');
+  ok(got(/^vendor\/.*maplibre.*\.js$/) && got(/^vendor\/.*\.woff2$/), 'the map library and the fonts were served from vendor/');
   ok(bad.length === 0, 'every request the app made was answered under ' + BASE + (bad.length ? ': ' + bad.slice(0, 4).map((h) => h.code + ' ' + h.url).join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

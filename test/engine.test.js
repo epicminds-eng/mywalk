@@ -1,6 +1,7 @@
 // Assertions for the walking engine, run against the synthetic grid: node test/engine.test.js
 const fs = require('fs'), path = require('path'), assert = require('assert');
-const eng = require(path.join(__dirname, '..', 'js', 'engine.js'));
+const ROOT = path.resolve(process.env.ROOT || path.join(__dirname, '..')); // ROOT=<dir> tests another copy of the engine (a mutant)
+const eng = require(path.join(ROOT, 'js', 'engine.js'));
 const raw = fs.readFileSync(path.join(__dirname, 'graph.bin'));
 const info = eng.loadGraph(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
 const G = eng.G, MI = 1609.344;
