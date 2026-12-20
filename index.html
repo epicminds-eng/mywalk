@@ -512,6 +512,10 @@ details.fine p { margin: 6px 0 0; }
    width to the right, past the screen edge on any tap right of centre, and widened the page while it slid in (v1.03). Its own entrance keeps the shift. */
 @keyframes ctxdrop { from { opacity: 0; transform: translate(-50%, var(--s1)); } }
 #ctx { animation-name: ctxdrop; }
+/* ------------------------------------------------------------------ start search (v1.06) */
+.sugg .none { padding: var(--s2) var(--s3); }
+.sugg .none span { white-space: normal; overflow: visible; } /* rows in this box are one clipped line; the note is a sentence and must wrap */
+.sugg .none svg { vertical-align: -0.2em; margin: 0; }
 html, body { overscroll-behavior: none; }
 button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* on a phone the sheet pads itself above the home indicator, so the page must not pad a second time */
@@ -716,7 +720,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.05'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.06'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -1074,6 +1078,14 @@ function searchGaz(q, limit) {
   out.sort((a, b) => b.sc - a.sc);
   return out.slice(0, limit || 8).map((o) => o.e);
 }
+// A typed house number never matches: a road is stored as one point, not as addresses. Search what was typed first; only if that
+// finds nothing and the text begins with a number of its own ("123 Market St", not "16th Street"), search again without the number.
+function searchPlaces(q, limit) {
+  const list = searchGaz(q, limit); if (list.length) return { list, stripped: false };
+  const m = q.trim().match(/^\d+\s+(\S.*)$/);
+  const rest = m ? searchGaz(m[1], limit) : [];
+  return { list: rest, stripped: rest.length > 0 };
+}
 function ctxOf(e) {
   if (e.kind === 'coord') return 'Map point';
   if (e.kind === 'place') return ['', 'Locality', 'Neighborhood', 'Town', 'Town', 'City'][e.extra] || 'Place';
@@ -1108,14 +1120,15 @@ function renderStops() {
   if (state.vias.length < 4) rows.push(`<button type="button" class="addstop" id="addstop">${ic('plus')}Add a stop along the way</button>`);
   $('#stops').innerHTML = rows.join('');
 }
-function showSugg(slot, list, hd) {
+function showSugg(slot, list, hd, none) {
   closeSugg();
-  if (!list.length) return;
+  if (!list.length && !none) return;
   const host = $('#stops'), box = document.createElement('div');
   box.className = 'sugg'; box.id = 'sugg';
   const rowEl = $(`.stop[data-slot="${slot}"]`, host);
   box.style.top = (rowEl.offsetTop + rowEl.offsetHeight) + 'px';
-  box.innerHTML = (hd ? `<div class="lab hd">${hd}</div>` : '') + list.map((e, i) => `<button type="button" data-i="${i}"><b>${esc(e.name)}</b><span>${esc(ctxOf(e))}</span><i>${e.pop ? '' : KIND_LABEL[e.kind] || ''}</i></button>`).join('');
+  box.innerHTML = (hd ? `<div class="lab hd">${hd}</div>` : '') + list.map((e, i) => `<button type="button" data-i="${i}"><b>${esc(e.name)}</b><span>${esc(ctxOf(e))}</span><i>${e.pop ? '' : KIND_LABEL[e.kind] || ''}</i></button>`).join('')
+    + (none ? `<div class="note none"><span>No match. Tap ${ic('pick')} beside the field to pick the spot on the map.</span></div>` : '');
   host.appendChild(box);
   sugg = { slot, list, idx: -1 };
 }
@@ -1140,12 +1153,14 @@ function bindStops() {
   host.addEventListener('input', (ev) => {
     const inp = ev.target.closest('input'); if (!inp) return;
     const slot = inp.closest('.stop').dataset.slot, q = inp.value;
-    if (!q.trim()) showSugg(slot, defaultStarts(), 'Popular starts'); else showSugg(slot, searchGaz(q, 8));
+    if (!q.trim()) return showSugg(slot, defaultStarts(), 'Popular starts');
+    const found = searchPlaces(q, 8);
+    showSugg(slot, found.list, found.stripped ? 'Street only, no house numbers' : '', !found.list.length);
   });
   host.addEventListener('keydown', (ev) => {
     const inp = ev.target.closest('input'); if (!inp || !sugg) { if (ev.key === 'Escape' && inp) inp.blur(); return; }
     const btns = $$('#sugg button');
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); sugg.idx = (sugg.idx + (ev.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length; btns.forEach((b, i) => b.classList.toggle('on', i === sugg.idx)); btns[sugg.idx].scrollIntoView({ block: 'nearest' }); }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); if (!btns.length) return; sugg.idx = (sugg.idx + (ev.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length; btns.forEach((b, i) => b.classList.toggle('on', i === sugg.idx)); btns[sugg.idx].scrollIntoView({ block: 'nearest' }); }
     else if (ev.key === 'Enter') { ev.preventDefault(); const e = sugg.list[Math.max(0, sugg.idx)]; if (e) { const slot = sugg.slot; closeSugg(); inp.blur(); setSlot(slot, e.lon, e.lat, e.kind === 'coord' ? null : e.name); } }
     else if (ev.key === 'Escape') { closeSugg(); inp.blur(); }
   });

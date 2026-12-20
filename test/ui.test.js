@@ -190,6 +190,48 @@ async function pageWidth(browser, server, width) {
   await ctx.close();
 }
 
+// start search (v1.06): a quiet no-match note that points at pick-on-map, and a leading house number dropped only when nothing else matched.
+// Landmarks and public street names only.
+async function startSearch(browser, server, width) {
+  console.log(`\n== start search (${width} wide)`);
+  const { ctx, page, planned, errs } = await open(browser, server, VIEWS[width]);
+  const type = async (q) => {
+    await page.click('#in-start'); await page.fill('#in-start', q); await page.waitForTimeout(250);
+    return page.evaluate(() => {
+      const b = document.querySelector('#sugg'), p = document.querySelector('#panel').getBoundingClientRect(); if (!b) return { open: false, rows: [], none: false, hd: '' };
+      const r = b.getBoundingClientRect(), n = b.querySelector('.none');
+      return { open: true, rows: [...b.querySelectorAll('button')].map((x) => x.innerText.replace(/\s+/g, ' ').trim()), hd: (b.querySelector('.hd') || {}).textContent || '', none: !!n, pick: !!(n && n.querySelector('use[href="#i-pick"]')), noneIsButton: !!(n && n.closest('button')), whole: !n || [...n.querySelectorAll('span')].every((sp) => sp.scrollWidth <= sp.clientWidth + 1), inside: r.left >= p.left - 0.5 && r.right <= p.right + 0.5 && (!n || n.getBoundingClientRect().height > 0) };
+    });
+  };
+  const startValue = () => page.evaluate(() => document.querySelector('#in-start').value);
+  if (!planned) { ok(false, 'the page planned its first routes'); await ctx.close(); return; }
+  const before = await startValue();
+  const a = await type('zzzq');
+  await shot(page, `nomatch-${width}.png`);
+  ok(a.open && a.none && a.rows.length === 0 && a.pick && !a.noneIsButton && a.inside, 'text that matches nothing shows one note with the pick-on-map glyph, inside the panel, and it is not a button');
+  ok(a.none && a.whole, 'the whole note can be read: it wraps and is not cut off with an ellipsis');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForTimeout(200);
+  ok(errs.length === 0, 'arrow keys and Return on the note do nothing and log no error' + (errs.length ? ': ' + errs[0] : ''));
+  const n = await type('123');
+  ok(n.none && n.rows.length === 0, 'a number alone shows the note');
+  const b = await type('123 Market St');
+  await shot(page, `search-${width}.png`);
+  ok(b.rows.length > 0 && b.rows.every((r) => /market/i.test(r)) && !b.none, `"123 Market St" finds Market Street (${b.rows.length} rows)`);
+  ok(b.rows.length > 0 && b.rows.every((r) => !r.includes('123')) && /no house numbers/i.test(b.hd), 'those rows never show the house number, and the box says the match is the street only');
+  const c = await type('16th Street');
+  ok(c.rows.length > 0 && /16th/i.test(c.rows[0]) && !/no house numbers/i.test(c.hd), '"16th Street" is searched as typed: a numbered street keeps its number');
+  const d = await type('7 Leaves');
+  ok(d.rows.length > 0 && /^7 Leaves/i.test(d.rows[0]) && !/no house numbers/i.test(d.hd), 'a place whose name begins with a number is found as typed');
+  const e = await type('');
+  ok(e.rows.length > 0 && !e.none, 'an empty field still offers the popular starts and no note');
+  const typed = '123 Market St'; await type(typed);
+  if (await page.$('#sugg button')) await page.click('#sugg button');
+  // the field keeps the typed text until the start is set; wait for the label that replaces it
+  const picked = await page.waitForFunction(([was, t]) => { const v = document.querySelector('#in-start').value; return v && v !== was && v !== t ? v : false; }, [before, typed], { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+  ok(/market/i.test(picked) && !picked.includes('123'), `picking that row starts the walk on the street, with no number in the field ("${picked}")`);
+  await ctx.close();
+}
+
 // the classics, opened one by one in the page itself: each becomes a route close to the miles its own row promises
 async function classics(browser, server) {
   console.log('\n== classics (390 wide)');
@@ -218,7 +260,19 @@ async function classics(browser, server) {
 
 (async () => {
   const server = await serve(ROOT), browser = await launch();
-  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); await share(browser, server); /* both phone sizes: the 390 reference and the 440 phone in use; inset sizes are fixtures for each */ await safeAreas(browser, server, 390, { top: 59, bottom: 34, left: 0, right: 0 }); await safeAreas(browser, server, 440, { top: 62, bottom: 34, left: 0, right: 0 }); await pageWidth(browser, server, 390); await pageWidth(browser, server, 440); await classics(browser, server); } finally { await browser.close(); await server.close(); }
+  // one pass per line, so a build's pass can be added or taken out without touching its neighbours
+  try {
+    for (const w of Object.keys(VIEWS)) await run(+w, browser, server);
+    await share(browser, server);
+    // both phone sizes: the 390 reference and the 440 phone in use; inset sizes are fixtures for each
+    await safeAreas(browser, server, 390, { top: 59, bottom: 34, left: 0, right: 0 });
+    await safeAreas(browser, server, 440, { top: 62, bottom: 34, left: 0, right: 0 });
+    await pageWidth(browser, server, 390);
+    await pageWidth(browser, server, 440);
+    await classics(browser, server);
+    await startSearch(browser, server, 390);
+    await startSearch(browser, server, 1194);
+  } finally { await browser.close(); await server.close(); }
   const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');
   ok(server.hits.some((h) => h.url.startsWith(BASE + 'd/') && h.code === 200), 'the app fetched its data from d/ under ' + BASE);
