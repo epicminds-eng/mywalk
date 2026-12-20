@@ -126,9 +126,35 @@ async function share(browser, server) {
   await no.ctx.close();
 }
 
+// the classics, opened one by one in the page itself: each becomes a route close to the miles its own row promises
+async function classics(browser, server) {
+  console.log('\n== classics (390 wide)');
+  const { ctx, page, planned, errs } = await open(browser, server, VIEWS[390]);
+  const got = [];
+  if (planned) {
+    const list = async () => { await page.click('#open-saved'); await page.waitForSelector('[data-tab="classics"]', { timeout: 10000 }); if (!await page.$('[data-classic]')) await page.click('[data-tab="classics"]'); await page.waitForSelector('[data-classic]', { timeout: 10000 }); };
+    await list().catch(() => {});
+    const rows = await page.evaluate(() => [...document.querySelectorAll('[data-classic]')].map((r) => ({ name: r.querySelector('b').textContent, mi: parseFloat(r.querySelector('.cs b').textContent.replace(/[^0-9.]/g, '')) })));
+    for (let i = 0; i < rows.length; i++) {
+      if (i) await list();
+      await page.click(`[data-classic="${i}"]`);
+      const shown = await page.waitForFunction((n) => { const t = document.querySelector('#cards .card .ttl'); return t && t.textContent === n && document.querySelectorAll('#cards .card').length === 1; }, rows[i].name, { timeout: 30000 }).then(() => true, () => false);
+      const mi = shown ? await page.evaluate(() => parseFloat(document.querySelector('#cards .card .nums > div:first-child').textContent)) : NaN;
+      got.push({ name: rows[i].name, listed: rows[i].mi, mi });
+      if (i === 1) await shot(page, 'classic-390.png');
+    }
+  }
+  got.forEach((g) => console.log(`   ${g.name}: ${Number.isFinite(g.mi) ? g.mi + ' mi' : 'no route'} against ~${g.listed} listed`));
+  ok(got.length > 0 && got.every((g) => Number.isFinite(g.mi)), `every classic in the list opens as a route in the page (${got.filter((g) => Number.isFinite(g.mi)).length} of ${got.length})`);
+  const off = got.filter((g) => !(Math.abs(g.mi / g.listed - 1) <= 0.25));
+  ok(got.length > 0 && off.length === 0, 'each classic lands within 25% of the miles its row shows' + (off.length ? ': ' + off.map((g) => `${g.name} ${g.mi} vs ~${g.listed}`).join(' | ') : ''));
+  ok(errs.length === 0, 'opening the classics logs no errors' + (errs.length ? ': ' + errs.slice(0, 2).join(' | ') : ''));
+  await ctx.close();
+}
+
 (async () => {
   const server = await serve(ROOT), browser = await launch();
-  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); await share(browser, server); } finally { await browser.close(); await server.close(); }
+  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); await share(browser, server); await classics(browser, server); } finally { await browser.close(); await server.close(); }
   const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');
   ok(server.hits.some((h) => h.url.startsWith(BASE + 'd/') && h.code === 200), 'the app fetched its data from d/ under ' + BASE);

@@ -708,7 +708,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.02'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.03'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -2032,14 +2032,14 @@ function saveRide(r) {
   if (store.set('fogline:rides', list.slice(0, 60))) toast(`Saved “${r.title}”. Find it under Walks.`); else toast('This browser is not letting the page store walks.');
 }
 const CLASSICS = [
-  { name: 'Golden Gate Bridge and back', blurb: 'From the Welcome Center along the east sidewalk to Vista Point on the Marin side, then back with the city ahead of you.', label: 'Golden Gate Bridge Welcome Center', mi: 3.4, pts: [[-122.475, 37.8078], [-122.4795, 37.8325], [-122.475, 37.8078]] },
-  { name: 'Crissy Field to Fort Point', blurb: 'The flat bayfront promenade from East Beach past the Warming Hut to the old fort under the bridge.', label: 'Crissy Field East Beach', mi: 3.5, pts: [[-122.4502, 37.8058], [-122.4771, 37.8105], [-122.4502, 37.8058]] },
-  { name: 'Embarcadero to Aquatic Park', blurb: 'Along the piers from the Ferry Building, past Pier 39 and Fisherman’s Wharf to the cove at Aquatic Park.', label: 'Ferry Building', mi: 2.6, shape: 'oneway', pts: [[-122.3937, 37.7955], [-122.4236, 37.8067]] },
-  { name: 'Lands End Coastal Trail', blurb: 'Clifftop trail from the Lookout above Sutro Baths to Eagles Point, with the bridge in view most of the way.', label: 'Lands End Lookout', mi: 3.4, pts: [[-122.5116, 37.7798], [-122.4928, 37.7872], [-122.5116, 37.7798]] },
-  { name: 'Golden Gate Park to Ocean Beach', blurb: 'The whole park end to end, from the Stanyan Street side to the Pacific. A streetcar or bus brings you back.', label: 'Golden Gate Park, east end', mi: 3.6, shape: 'oneway', pts: [[-122.4545, 37.7718], [-122.5103, 37.7693]] },
-  { name: 'Twin Peaks from the Castro', blurb: 'Steep streets and stairways up to the 360-degree view from Christmas Tree Point, then back down.', label: 'Castro and Market', mi: 3.2, pts: [[-122.4351, 37.7626], [-122.447, 37.7546], [-122.4351, 37.7626]] },
-  { name: 'Over the bridge to Sausalito, ferry home', blurb: 'Across the Golden Gate, down to the Sausalito waterfront, and back to the city by boat.', label: 'Golden Gate Bridge Welcome Center', mi: 4.5, ferries: 1, shape: 'oneway', pts: [[-122.475, 37.8078], [-122.48053, 37.85698], [-122.3937, 37.7955]] },
-  { name: 'Tennessee Valley to the beach', blurb: 'A wide, gentle trail through the Marin Headlands that ends on a pocket beach between the cliffs.', label: 'Tennessee Valley trailhead', mi: 3.4, pts: [[-122.5359, 37.8607], [-122.5527, 37.8416], [-122.5359, 37.8607]] },
+  { name: 'Golden Gate Bridge and back', blurb: 'From the Welcome Center along the east sidewalk to Vista Point on the Marin side, then back with the city ahead of you.', label: 'Golden Gate Bridge Welcome Center', mi: 3.8, pts: [[-122.475, 37.8078], [-122.48061, 37.83234], [-122.475, 37.8078]] },
+  { name: 'Crissy Field to Fort Point', blurb: 'The flat bayfront promenade from East Beach past the Warming Hut to the old fort under the bridge.', label: 'Crissy Field East Beach', mi: 3.5, pts: [[-122.4502, 37.8058], [-122.47661, 37.81066], [-122.4502, 37.8058]] },
+  { name: 'Embarcadero to Aquatic Park', blurb: 'Along the piers from the Ferry Building, past Pier 39 and Fisherman’s Wharf to the cove at Aquatic Park.', label: 'Ferry Building', mi: 2.2, shape: 'oneway', pts: [[-122.3937, 37.7955], [-122.4236, 37.8067]] },
+  { name: 'Lands End Coastal Trail', blurb: 'Clifftop trail from the Lookout above Sutro Baths to Eagles Point, with the bridge in view most of the way.', label: 'Lands End Lookout', mi: 3.6, pts: [[-122.5116, 37.7798], [-122.4928, 37.7872], [-122.5116, 37.7798]] },
+  { name: 'Golden Gate Park to Ocean Beach', blurb: 'The whole park end to end, from the Stanyan Street side to the Pacific. A streetcar or bus brings you back.', label: 'Golden Gate Park, east end', mi: 3.7, shape: 'oneway', pts: [[-122.4545, 37.7718], [-122.5103, 37.7693]] },
+  { name: 'Twin Peaks from the Castro', blurb: 'Steep streets up to the 360-degree view from Christmas Tree Point, then back down.', label: 'Castro and Market', mi: 3.9, pts: [[-122.4351, 37.7626], [-122.447, 37.7546], [-122.4351, 37.7626]] },
+  { name: 'Over the bridge to Sausalito, ferry home', blurb: 'Across the Golden Gate, down to the Sausalito waterfront, and back to the city by boat.', label: 'Golden Gate Bridge Welcome Center', mi: 4.6, ferries: 1, shape: 'oneway', pts: [[-122.475, 37.8078], [-122.48053, 37.85698], [-122.3937, 37.7955]] },
+  { name: 'Tennessee Valley to the beach', blurb: 'A wide, gentle trail through the Marin Headlands that ends on a pocket beach between the cliffs.', label: 'Tennessee Valley trailhead', mi: 3.6, pts: [[-122.5359, 37.8607], [-122.5527, 37.8416], [-122.5359, 37.8607]] },
 ];
 let ridesTab = 'saved';
 function openRides(tab) {
