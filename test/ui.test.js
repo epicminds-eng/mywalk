@@ -1,5 +1,5 @@
 // UI assertions at 390 and 1194 wide: node test/ui.test.js
-// ONLY=home,startSearch runs just the named passes (for a quick look or a mutant; the gate runs them all).
+// ONLY=home,startSearch runs just the named passes (for a quick look or a mutant; the gate runs them all). WIDTH=390 with ONLY=walk runs that pass at one width.
 // SHOTS=1 also writes test/shots/ui-<width>.png and export-<width>.png. ROOT=<dir> tests another copy of the app (a mutant in the scratchpad).
 const fs = require('fs'), path = require('path');
 const { serve, BASE } = require('./serve');
@@ -430,6 +430,187 @@ async function whereIAm(browser, server, width) {
   await o.ctx.close();
 }
 
+// Start walk / End walk (v1.10): one button in the selected route's pane that swaps in place. A walk in progress is kept on the device,
+// turns the dot and follow on, keeps the screen awake where it can, holds the plan still, and ends by two taps, on arrival, or once it
+// has run to twice its planned time. The browser is handed points along the planned route as its position, the screen lock is a stand-in,
+// and the clock is moved, never waited on.
+async function walk(browser, server, width) {
+  console.log(`\n== walk (${width} wide)`);
+  const NOLOCK = "MyWalk can't keep the screen awake on this phone. It will lock on its usual timer.";
+  const rig = (geo, lock, extra) => `(() => {
+    const subs = new Map(); let id = 0; window.__geo = { watch: 0, clear: 0 };
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+      watchPosition(ok, bad) { window.__geo.watch++; const k = ++id; subs.set(k, ok); const code = ${geo === 'refused' ? 1 : geo === 'nofix' ? 3 : 0}; if (code) setTimeout(() => bad && bad({ code, message: 'test' }), 30); return k; },
+      getCurrentPosition(ok, bad) { if (bad) bad({ code: 2, message: 'test' }); }, clearWatch(k) { window.__geo.clear++; subs.delete(k); } } });
+    window.__fix = (lon, lat, acc) => { for (const f of [...subs.values()]) f({ coords: { longitude: lon, latitude: lat, accuracy: acc === undefined ? 10 : acc } }); };
+    const real = Date.now.bind(Date); window.__skew = 0; window.__real = real; Date.now = () => real() + window.__skew;
+    // leaving a page renews the app's last-used stamp, so "away for two hours" is set here, as the next page starts
+    try { if (localStorage.getItem('test:away')) { localStorage.removeItem('test:away'); localStorage.setItem('fogline:seen', JSON.stringify(real() - 120 * 60000)); } } catch (e) {}
+    window.__lock = { req: 0, rel: 0, held: [] };
+    Object.defineProperty(Navigator.prototype, 'wakeLock', { configurable: true, get: () => (${lock === 'missing'} ? undefined : { request: async () => { window.__lock.req++; if (${lock === 'refused'}) throw new DOMException('refused', 'NotAllowedError'); const t = new EventTarget(); t.release = async () => { if (t.done) return; t.done = true; window.__lock.rel++; t.dispatchEvent(new Event('release')); }; window.__lock.held.push(t); return t; } }) });
+    window.__plans = 0; const pm = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m, ...r) { if (m && m.t === 'plan') window.__plans++; return pm.call(this, m, ...r); };
+    ${extra || ''}
+  })()`;
+  const see = (page) => page.evaluate(() => {
+    const g = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, $ = (s) => document.querySelector(s);
+    const pane = $('#detail .pane'), wb = $('#detail [data-act="walk"]'), ex = $('#detail [data-act="export"]'), wide = pane ? [...pane.querySelectorAll('.btn.wide')] : [], bh = $('#bhere'), line = $('#detail [data-walk-line]'), note = $('#detail [data-walk-note]'), sel = $('#cards .card.sel'), turns = $('#detail [data-tab="cues"]');
+    const probe = document.createElement('i'); probe.style.background = 'var(--here)'; document.body.append(probe); const blue = getComputedStyle(probe).backgroundColor; probe.remove();
+    const w = g('fogline:walk'), rt = w && w.route, mw = $('#mapwrap').getBoundingClientRect(), p = $('#panel').getBoundingClientRect(), phone = matchMedia('(max-width: 820px)').matches, areas = ['#where', '#targetsec', '#cards', '.rhead'];
+    return { btn: wb ? wb.dataset.walk : null, text: wb ? wb.textContent.trim() : '', count: document.querySelectorAll('[data-act="walk"]').length, first: !!wb && wide[0] === wb, exportNext: !!wb && !!ex && wide[wide.indexOf(wb) + 1] === ex,
+      line: line ? line.textContent : '', peek: ($('#peek span') || { textContent: '' }).textContent, note: note ? note.textContent.trim() : '', noteAfter: !!note && !!wb && wb.nextElementSibling === note,
+      here: bh.dataset.state, pressed: bh.getAttribute('aria-pressed'), title: bh.title, solid: getComputedStyle(bh).backgroundColor === blue, dot: !!$('.mk.here'),
+      rec: w ? { startedAt: w.startedAt, planned: w.planned, dist: w.dist, route: !!(rt && rt.xs && rt.ds && rt.cues), start: w.plan && w.plan.start ? w.plan.start.label : '', bytes: JSON.stringify(w).length } : null, prog: g('fogline:walkp'),
+      geo: window.__geo, lock: { req: window.__lock.req, rel: window.__lock.rel }, plans: window.__plans, real: window.__real(),
+      toast: $('#toast').textContent, field: $('#in-start').value, cards: document.querySelectorAll('#cards .card').length, card: sel ? sel.textContent.replace(/\s+/g, ' ').trim().replace(/^[A-Z] /, '') : '', colour: pane ? pane.style.getPropertyValue('--c') : '', turns: turns ? turns.textContent.trim() : '',
+      held: areas.every((s) => $(s).inert === true), free: areas.every((s) => !$(s).inert), shape: ($('#shape button[aria-pressed="true"]') || { dataset: {} }).dataset.shape, slider: $('#tslider').value, home: g('fogline:home'), sideways: document.documentElement.scrollWidth > window.innerWidth,
+      map: phone ? { x: mw.left + mw.width / 2, y: mw.top + (mw.height - Math.min(p.height, mw.height * 0.6)) / 2 - 70 } : { x: p.right + (mw.right - p.right) / 2, y: mw.top + mw.height / 2 - 70 } };
+  });
+  const until = async (page, f, ms) => { const t0 = Date.now(); let s; while (Date.now() - t0 < (ms || 10000)) { s = await see(page); if (f(s)) return s; await page.waitForTimeout(200); } return s; };
+  // a point on the walked route, read from the record the app itself stored: "fr" of the way along and "off" metres north of there
+  const POINT = `(fr, off) => { const rt = JSON.parse(localStorage.getItem('fogline:walk')).route, xs = rt.xs.a, ys = rt.ys.a, ds = rt.ds.a, n = ds.length, d = Math.max(0, Math.min(ds[n - 1], fr * ds[n - 1])); let i = 0; while (i < n - 2 && ds[i + 1] < d) i++; const t = ds[i + 1] > ds[i] ? (d - ds[i]) / (ds[i + 1] - ds[i]) : 0; return [(xs[i] + t * (xs[i + 1] - xs[i])) / 1e5, (ys[i] + t * (ys[i + 1] - ys[i])) / 1e5 + (off || 0) / 110540]; }`;
+  const fixAt = async (page, fr, off, acc) => { await page.evaluate(`(() => { try { const p = (${POINT})(${fr}, ${off || 0}); window.__fix(p[0], p[1], ${acc === undefined ? 10 : acc}); } catch (e) {} })()`); await page.waitForTimeout(200); return see(page); };
+  // walk it: a fix every 60 m from one fraction of the route to another
+  const stride = async (page, from, to) => { await page.evaluate(`(() => { try { const at = ${POINT}, L = JSON.parse(localStorage.getItem('fogline:walk')).route.ds.a.slice(-1)[0]; for (let d = ${from} * L; d < ${to} * L; d += 60) { const p = at(d / L, 0); window.__fix(p[0], p[1], 10); } const p = at(${to}, 0); window.__fix(p[0], p[1], 10); } catch (e) {} })()`); await page.waitForTimeout(250); return see(page); };
+  // move the page's clock so that the walk has been going for this long
+  const elapse = (page, ms) => page.evaluate((ms) => { try { window.__skew = JSON.parse(localStorage.getItem('fogline:walk')).startedAt + ms - window.__real(); } catch (e) {} }, ms);
+  const backdate = (page, ms) => page.evaluate((ms) => { try { const w = JSON.parse(localStorage.getItem('fogline:walk')); w.startedAt = window.__real() - ms; localStorage.setItem('fogline:walk', JSON.stringify(w)); } catch (e) {} localStorage.setItem('test:away', '1'); }, ms);
+  const back = async (page) => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(900); return see(page); };
+  const tap = async (page) => { if (await page.$('#detail [data-act="walk"]')) { await page.click('#detail [data-act="walk"]'); await page.waitForTimeout(350); } return see(page); }; // no button: the assertions below say so
+  const poke = async (page, sel, fx) => { const b = await page.evaluate((sel) => { const e = document.querySelector(sel); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel); await page.waitForTimeout(250); await page.mouse.click(b.x + b.w * (fx === undefined ? 0.5 : fx), b.y + b.h / 2); await page.waitForTimeout(350); return see(page); };
+  const storage = { 'fogline:home': { lon: LANDMARK.ferry[0], lat: LANDMARK.ferry[1] }, 'fogline:seen': { minutesAgo: 0 }, 'fogline:plan': { v: 4, dist: TARGET_MI * MI, start: spot('alamo', 'Alamo Square') }, 'fogline:ui': { hint: true } };
+  const view = VIEWS[width], WALKING = /^Walking · [\d.]+ mi$/, ALONG = /^Walking · ([\d.]+) of ([\d.]+) mi$/, miles = (s) => { const m = ALONG.exec(s.line); return m ? +m[1] * MI : NaN; }, hw = (s) => (s.prog ? s.prog.hw : NaN), far = (s) => (s.rec ? s.rec.dist : NaN); // NaN when the walk has gone, so a comparison fails instead of the test stopping
+
+  // ---- start, follow, the held plan, the way back to following, progress, restore at launch, arrival
+  let o = await seeded(browser, server, view, storage, rig('ok', 'ok'));
+  if (!await o.ready() || (await see(o.page)).btn === null) { ok(false, 'the page planned its first routes and the selected route has a walk button'); await o.ctx.close(); return; }
+  let page = o.page;
+  if ((await see(page)).cards > 1) { await page.click('#cards .card:nth-child(2)'); await page.waitForTimeout(500); } // not the first route, so a restore that renames or recolours shows
+  const a = await see(page);
+  ok(a.btn === 'off' && a.text === 'Start walk' && a.count === 1 && a.first && a.exportNext && !/^Walking/.test(a.peek) && a.free && !a.rec, 'the selected route\'s pane leads with one "Start walk" button, the export button straight after it, and nothing is walking');
+  const s1 = await tap(page);
+  ok(s1.btn === 'on' && s1.text === 'End walk' && s1.count === 1 && s1.first && s1.exportNext, 'tapping it swaps the same button to "End walk" in place');
+  ok(WALKING.test(s1.line) && s1.peek === s1.line, `the walking state shows above the button and in the collapsed sheet's summary line ("${s1.peek}")`);
+  ok(!!s1.rec && s1.rec.route && s1.rec.start === 'Alamo Square' && Math.abs(s1.rec.startedAt - s1.real) < 20000 && s1.rec.planned > 0 && s1.rec.dist > 0 && s1.rec.bytes < 100000 && !!s1.prog, `the walk is kept on the device: the whole route, its plan, when it began and its planned time (${s1.rec ? Math.round(s1.rec.bytes / 1024) : '?'} KB)`);
+  ok(s1.here === 'wait' && s1.geo.watch === 1, 'starting a walk asks the phone where it is without a tap on the arrow');
+  ok(s1.lock.req === 1 && s1.note === '', 'starting a walk asks for the screen to stay awake, and says nothing when the phone agrees');
+  ok(s1.plans === a.plans, 'starting a walk plans nothing');
+  const s2 = await fixAt(page, 0); const s3 = await until(page, (s) => s.dot && s.pressed === 'true', 5000);
+  ok(s3.dot && s3.here === 'follow' && s3.pressed === 'true', 'the first fix shows the dot and follows it');
+  ok(s3.btn === 'on' && ALONG.test(s3.line) && miles(s3) < 80 && s3.peek === s3.line, `standing at the door of a loop does not end it; the line now counts from there ("${s3.line}")`);
+  await shot(page, `walk-${width}.png`);
+
+  const h1 = await poke(page, '#shape [data-shape="outback"]');
+  ok(s3.held && h1.shape === a.shape && h1.toast === 'End the walk to change the plan.' && h1.plans === a.plans && h1.btn === 'on', 'while walking the plan is held: a tap on the walk shape changes nothing and one sentence says why');
+  const h2 = await poke(page, '#tslider', 0.9);
+  ok(h2.slider === a.slider && h2.plans === a.plans && h2.btn === 'on', 'a brush against the distance slider changes nothing');
+  const h3 = await poke(page, '#cards .card:not(.sel)');
+  ok(h3.card === a.card && h3.btn === 'on' && h3.plans === a.plans, 'a tap on another route\'s card does not switch routes');
+
+  const f0 = await until(page, (s) => s.pressed === 'true', 3000);
+  await page.mouse.move(f0.map.x, f0.map.y); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(f0.map.x - i * 10, f0.map.y - i * 5); await page.mouse.up();
+  await until(page, (s) => s.here === 'on', 5000); await page.waitForTimeout(500); const f1 = await see(page); // read once the button's colour has settled
+  ok(!f0.solid && f1.here === 'on' && f1.dot && f1.solid && f1.title === 'Follow me again' && /Tap the blue arrow/.test(f1.toast), 'dragging the map during a walk turns the locate button solid blue, names it "Follow me again" and says so once');
+  await shot(page, `walk-moved-${width}.png`);
+  await page.click('#bhere'); await until(page, (s) => s.pressed === 'true', 5000); await page.waitForTimeout(500); const f2 = await see(page); // read once the button's colour has settled
+  await page.click('#bhere'); await page.waitForTimeout(400); const f3 = await see(page);
+  ok(f2.pressed === 'true' && !f2.solid && f3.here === 'on' && f3.dot && f3.geo.clear === 0, 'one tap follows again; another only stops following: during a walk the button never puts the dot away');
+  await page.click('#bhere'); await until(page, (s) => s.pressed === 'true', 5000); await page.click('#bfit'); await until(page, (s) => s.here === 'on', 5000); await page.waitForTimeout(500); const f4 = await see(page);
+  ok(f4.here === 'on' && f4.solid, 'fitting the route to the screen leaves follow as a drag does, so the next fix does not pull the map back');
+  await page.click('#bhere'); await until(page, (s) => s.pressed === 'true', 5000);
+
+  const p1 = await stride(page, 0, 0.3);
+  ok(Math.abs(hw(p1) - 0.3 * far(p1)) < 60 && Math.abs(miles(p1) - hw(p1)) < 0.06 * MI && p1.peek === p1.line, `walking 30% of the way moves the mark there ("${p1.line}")`);
+  const p2 = await fixAt(page, 0);
+  ok(p2.btn === 'on' && Math.abs(hw(p2) - hw(p1)) < 1, 'a fix back at the door does not read as the finish: the mark stays and the walk goes on');
+  const p3 = await fixAt(page, 0.85);
+  ok(p3.btn === 'on' && Math.abs(hw(p3) - hw(p1)) < 1, 'a fix far ahead on the route does not carry the mark with it');
+
+  let late = null; await page.route(/pois\.wasm/, (route) => { late = route; }); // the place names are held back until the walk is on screen again
+  await page.evaluate(() => localStorage.setItem('test:away', '1'));
+  await page.reload({ waitUntil: 'domcontentloaded' }); const r1 = await until(page, (s) => s.btn === 'on' || s.btn === 'off', 120000);
+  ok(r1.btn === 'on' && r1.text === 'End walk' && !!r1.rec && !!p3.rec && r1.rec.startedAt === p3.rec.startedAt, 'a relaunch finds the walk still on');
+  ok(r1.field === 'Alamo Square' && !!r1.home, `a relaunch two hours later does not open on Home: the walk's own start stays ("${r1.field}")`);
+  ok(r1.plans === 0 && r1.cards === 1 && r1.card === a.card && r1.colour === a.colour && r1.turns === a.turns && r1.turns !== '', `the walked route comes back as it was, name, colour and turns, and nothing is planned (${r1.plans} plans sent)`);
+  ok(r1.here === 'wait' && r1.geo.watch === 1 && r1.lock.req === 1 && r1.held && WALKING.test(r1.line), 'the relaunch asks for the position and the screen lock again and holds the plan');
+  if (late) await late.continue(); await page.unroute(/pois\.wasm/); await page.waitForTimeout(1500); const r1b = await see(page);
+  ok(!!late && r1b.card === a.card && r1b.colour === a.colour && r1b.btn === 'on', 'place names that arrive after the walk is back on screen do not rename or recolour it');
+  const r2 = await fixAt(page, 0.3);
+  ok(Math.abs(hw(r2) - hw(p1)) < 1 && ALONG.test(r2.line) && Math.abs(miles(r2) - hw(p1)) < 0.06 * MI, `the mark is where it was before the relaunch ("${r2.line}")`);
+  await page.evaluate(() => localStorage.setItem('fogline:seen', JSON.stringify(window.__real() - 31 * 60000))); const r3 = await back(page);
+  ok(r3.field === 'Alamo Square' && r3.btn === 'on' && r3.plans === 0, 'coming back to the app after half an hour mid-walk does not reset the start to Home or plan again');
+  await page.evaluate(() => { const h = window.__lock.held; if (h.length) h[h.length - 1].release(); }); const r4 = await until(page, (s) => s.lock.req === r3.lock.req + 1, 4000);
+  ok(r4.lock.req === r3.lock.req + 1, 'when the phone lets the screen lock go, the walk asks for it again');
+
+  await stride(page, 0.3, 0.79); const e1 = await fixAt(page, 1);
+  ok(e1.btn === 'on' && hw(e1) < 0.8 * far(e1), 'at the finish with 79% of the route covered the walk does not end');
+  await stride(page, 0.79, 0.805); const e2 = await fixAt(page, 1, 26), e3 = await fixAt(page, 1, 0, 80);
+  ok(e2.btn === 'on' && hw(e2) >= 0.8 * far(e2), 'with 80% covered, a fix 26 m from the finish does not end it');
+  ok(e3.btn === 'on', 'nor does a fix at the finish that is only good to 80 m');
+  await fixAt(page, 1, 24); const e4 = await until(page, (s) => s.btn === 'off', 4000);
+  ok(e4.btn === 'off' && e4.text === 'Start walk' && /^You've arrived\. Walk ended after /.test(e4.toast), `a fix 24 m from the finish ends the walk and says so ("${e4.toast}")`);
+  ok(!e4.rec && !e4.prog && e4.lock.rel === e3.lock.rel + 1 && e4.here === 'idle' && !e4.dot && e4.geo.clear === e4.geo.watch && e4.free, 'ending forgets the walk, lets the screen lock go, puts the dot away and frees the plan');
+  ok(e4.cards >= 1 && e4.field === 'Alamo Square' && e4.plans === 0 && !/^Walking/.test(e4.peek), 'the route and its plan stay on screen afterwards, and nothing is planned');
+  ok(o.errs.length === 0 && !e4.sideways, 'a walk from start to arrival logs no error and the page stays its own width' + (o.errs.length ? ': ' + o.errs[0] : ''));
+  await o.ctx.close();
+
+  // ---- ending by two taps, a dot that was already on, the two time rules, the backstop on return and at launch
+  o = await seeded(browser, server, view, storage, rig('ok', 'ok')); await o.ready(); page = o.page;
+  await page.click('#bhere'); await page.waitForTimeout(200); await page.evaluate((p) => window.__fix(p[0], p[1], 10), LANDMARK.alamo); await until(page, (s) => s.here === 'on', 5000);
+  const t1 = await tap(page);
+  ok(t1.btn === 'on' && t1.here === 'follow' && t1.pressed === 'true' && t1.geo.watch === 1, 'with the dot already showing, starting a walk goes straight to following it');
+  const t2 = await tap(page); await fixAt(page, 0); const t3 = await see(page);
+  ok(t2.btn === 'armed' && t2.text === 'Tap again to end' && !!t2.rec && t3.btn === 'armed' && t3.text === 'Tap again to end', 'one tap on "End walk" does not end it; it asks for a second, and a fix arriving in between does not undo the first');
+  const t4 = await tap(page);
+  ok(t4.btn === 'off' && !t4.rec && !/arrived/.test(t4.toast) && t4.lock.rel === 1, 'the second tap ends the walk');
+  ok(t4.here !== 'idle' && t4.dot && t4.geo.clear === 0, 'a dot that was on before the walk stays on after it');
+  await tap(page); const t5 = await tap(page); await page.waitForTimeout(4400); const t6 = await see(page);
+  ok(t5.btn === 'armed' && t6.btn === 'on' && t6.text === 'End walk' && !!t6.rec, 'a single tap left alone goes back to "End walk" and the walk carries on');
+
+  const half = (t6.rec ? t6.rec.planned : 0) * 500, fr = 0.06, m1 = await stride(page, 0, fr);
+  ok(half > 0 && !!m1.prog && m1.prog.left === true && hw(m1) < 0.2 * far(m1), 'fixture: a short way out, the start has been left and little of the route is covered');
+  // each time the clock is moved, a fix where the walker last was comes first: the mark then has no time to catch up, and only the time rule can end the walk
+  await elapse(page, half - 60000); await fixAt(page, fr); const m2 = await fixAt(page, 1);
+  ok(m2.btn === 'on' && hw(m2) < 0.8 * far(m2), 'back at the finish a minute short of half the planned time, with little of the route covered, the walk does not end');
+  await elapse(page, half + 60000); await fixAt(page, fr); await fixAt(page, 1); const m3 = await until(page, (s) => s.btn === 'off', 4000);
+  ok(m3.btn === 'off' && /^You've arrived\./.test(m3.toast), 'a minute past half the planned time it does: a walk cut short ends at the door');
+  const n1 = await tap(page); await elapse(page, half + 60000); const n2 = await fixAt(page, 0);
+  ok(n1.btn === 'on' && n2.btn === 'on' && !!n2.prog && n2.prog.left === false, 'standing at the door for over half the planned time without ever leaving does not end it');
+  await elapse(page, 4 * half - 60000); const b1 = await back(page);
+  ok(b1.btn === 'on' && b1.field === 'Alamo Square', 'coming back a minute short of twice the planned time, the walk is still on');
+  await elapse(page, 4 * half + 60000); await page.evaluate(() => localStorage.setItem('fogline:seen', JSON.stringify(Date.now() - 120 * 60000))); const b2 = await back(page); // and the app was last used two hours before that, by the page's clock
+  ok(b2.btn === 'off' && !b2.rec && /twice its planned time/.test(b2.toast) && b2.field === 'Alamo Square' && b2.cards >= 1, 'coming back a minute past it, the walk has ended itself, says so, and keeps its plan instead of opening on Home');
+
+  await page.evaluate(() => { window.__skew = 0; }); const l0 = await tap(page);
+  await backdate(page, 4 * half - 60000); await page.reload({ waitUntil: 'domcontentloaded' }); const l1 = await until(page, (s) => s.btn === 'on' || s.btn === 'off', 120000);
+  ok(l0.btn === 'on' && l1.btn === 'on' && l1.field === 'Alamo Square', 'launched a minute short of twice the planned time, the walk is restored');
+  await backdate(page, 4 * half + 60000); await page.reload({ waitUntil: 'domcontentloaded' }); await o.ready(); const l2 = await see(page);
+  ok(l2.btn === 'off' && !l2.rec && !l2.prog && /twice its planned time/.test(l2.toast), 'launched a minute past it, the walk has ended itself and says so');
+  ok(l2.field === 'Alamo Square' && l2.plans >= 1 && l2.cards >= 1 && l2.free && l2.here === 'idle', `that launch keeps the walk's plan and plans from it, instead of opening on Home ("${l2.field}")`);
+  await page.evaluate(() => localStorage.setItem('fogline:walk', JSON.stringify({ junk: 1 }))); await page.reload({ waitUntil: 'domcontentloaded' }); await o.ready(); const l3 = await see(page);
+  ok(l3.btn === 'off' && !l3.rec && l3.cards >= 1 && o.errs.length === 0, 'a walk record that cannot be read is dropped without an error' + (o.errs.length ? ': ' + o.errs[0] : ''));
+  await o.ctx.close();
+
+  // ---- location refused, no fix yet, a phone that will not keep the screen awake, storage that will not save
+  o = await seeded(browser, server, view, storage, rig('refused', 'refused')); await o.ready();
+  await tap(o.page); const d1 = await until(o.page, (s) => /Location is off/.test(s.toast), 4000);
+  ok(d1.btn === 'on' && !!d1.rec && d1.here === 'idle' && !d1.dot && /Location is off/.test(d1.toast), 'with location refused the walk still starts, with one sentence and no dot');
+  ok(d1.note === NOLOCK && d1.noteAfter && d1.lock.req >= 1, 'when the phone refuses to keep the screen awake, one line under "End walk" says so in these words');
+  await tap(o.page); const d2 = await tap(o.page);
+  ok(d2.btn === 'off' && d2.note === '' && o.errs.length === 0, 'that walk ends by two taps like any other, and the line goes with it' + (o.errs.length ? ': ' + o.errs[0] : ''));
+  await o.ctx.close();
+  o = await seeded(browser, server, view, storage, rig('nofix', 'missing')); await o.ready();
+  await tap(o.page); await o.page.waitForTimeout(500); const q1 = await see(o.page);
+  ok(q1.btn === 'on' && q1.here === 'wait' && q1.geo.clear === 0, 'with no fix to be had yet, the walk starts and keeps listening for one');
+  ok(q1.note === NOLOCK, 'a phone with no screen lock to ask for gets the same line');
+  await fixAt(o.page, 0); const q2 = await until(o.page, (s) => s.pressed === 'true', 4000);
+  ok(q2.dot && q2.pressed === 'true' && o.errs.length === 0, 'when the fix does come, the dot shows and is followed');
+  await o.ctx.close();
+  o = await seeded(browser, server, view, storage, rig('ok', 'ok', `const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'fogline:walk') throw new Error('storage is full'); return set.call(this, k, v); };`)); await o.ready();
+  const x1 = await tap(o.page);
+  ok(x1.btn === 'off' && x1.text === 'Start walk' && !x1.rec && !x1.prog && /was not started/.test(x1.toast) && x1.here === 'idle' && x1.geo.watch === 0 && x1.free && o.errs.length === 0, 'when the browser will not save the walk, it is not started and one sentence says so');
+  await o.ctx.close();
+}
+
 (async () => {
   const server = await serve(ROOT), browser = await launch();
   // one pass per line, so a build's pass can be added or taken out without touching its neighbours
@@ -449,6 +630,7 @@ async function whereIAm(browser, server, width) {
     if (want('home')) await home(browser, server, 1194);
     if (want('whereIAm')) await whereIAm(browser, server, 390);
     if (want('whereIAm')) await whereIAm(browser, server, 1194);
+    for (const w of [390, 1194]) if (want('walk') && (!process.env.WIDTH || +process.env.WIDTH === w)) await walk(browser, server, w);
   } finally { await browser.close(); await server.close(); }
   const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');

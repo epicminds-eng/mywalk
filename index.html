@@ -525,6 +525,12 @@ details.fine p { margin: 6px 0 0; }
 .mk.here { position: relative; width: var(--s4); height: var(--s4); border-radius: 50%; background: var(--here); border: calc(var(--s1) / 2) solid var(--raised); box-shadow: var(--sh1); pointer-events: none; cursor: default; }
 .mk.here i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; background: color-mix(in srgb, var(--here) 14%, transparent); border: 1px solid color-mix(in srgb, var(--here) 45%, transparent); pointer-events: none; }
 .sugg button[data-here] i { padding: 0; background: none; color: var(--here); }
+/* ------------------------------------------------------------------ a walk in progress (v1.10) */
+.btn.wide[data-walk="on"] { background: var(--sunk); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
+.btn.wide[data-walk="armed"] { background: var(--bad-soft); color: var(--bad); box-shadow: inset 0 0 0 1px var(--hair); }
+/* during a walk the locate button is the way back to following: solid blue whenever the map is not following the dot */
+#mapctl #bhere[data-walk="1"][data-state="on"] { background: var(--here); color: var(--surface); }
+#mapctl #bhere[data-walk="1"][data-state="on"] svg { fill: currentColor; }
 html, body { overscroll-behavior: none; }
 button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* on a phone the sheet pads itself above the home indicator, so the page must not pad a second time */
@@ -600,7 +606,7 @@ button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none;
         <button type="button" class="classics" id="to-classics"><svg class="i"><use href="#i-flag"/></svg><span><b>Walk a classic instead</b><span>Golden Gate Bridge, Crissy Field, Lands End, Twin Peaks and 4 more</span></span><svg class="i"><use href="#i-chevr"/></svg></button>
       </section>
 
-      <details class="fine"><summary><svg class="i"><use href="#i-chevr"/></svg>About the map data and timetables</summary><p>Roads, paths, trails and stops from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (<span id="built"></span>); elevation from USGS / SRTM via Mapzen terrain tiles; basemap tiles by <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>. Timetables from the operators' published feeds: <span id="schednote"></span>. Boats and trains can be cancelled or full, so confirm on the day. Walking times are estimates. The street and path network was first compiled for cycling, so some foot-only trails and stairways may be missing; check signs on the ground. Adapted from <a href="https://claude.ai/artifact/QTNptEkt2RJK7qngF45bcp" target="_blank" rel="noopener">Fogline</a>, a Claude artifact. MyWalk <span class="num" data-ver></span>.</p></details>
+      <details class="fine"><summary><svg class="i"><use href="#i-chevr"/></svg>About the map data and timetables</summary><p>Roads, paths, trails and stops from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (<span id="built"></span>); elevation from USGS / SRTM via Mapzen terrain tiles; basemap tiles by <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>. Timetables from the operators' published feeds: <span id="schednote"></span>. Boats and trains can be cancelled or full, so confirm on the day. Walking times are estimates. The street and path network was first compiled for cycling, so some foot-only trails and stairways may be missing; check signs on the ground. A walk is followed only while MyWalk is open on the screen; turn-by-turn prompts are not built yet. Adapted from <a href="https://claude.ai/artifact/QTNptEkt2RJK7qngF45bcp" target="_blank" rel="noopener">Fogline</a>, a Claude artifact. MyWalk <span class="num" data-ver></span>.</p></details>
     </div>
   </aside>
 
@@ -733,7 +739,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.09'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.10'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -1125,6 +1131,126 @@ function defaultStarts() {
   }).filter(Boolean);
 }
 
+// ------------------------------------------------------------------ a walk in progress
+// Start walk freezes the selected route and its plan on this device and End walk lets them go. While a walk is on: the dot and follow
+// come on by themselves, the screen is kept awake where the phone allows it, the plan cannot be changed, and Home's launch rule waits.
+// Two keys: the route as it was at Start (written once), and the progress along it (small, written as fixes come in).
+const WALK_KEY = 'fogline:walk', WALKP_KEY = 'fogline:walkp';
+const WALK = { arriveM: 25, leftM: 50, fixM: 50, most: 0.8, backstop: 2, armMs: 4000, aheadM: 120, paceMs: 2, behindM: 30, nearM: 35 };
+const WALK_LOCKED = 'End the walk to change the plan.', WALK_NOLOCK = "MyWalk can't keep the screen awake on this phone. It will lock on its usual timer.", WALK_LATE = 'Your last walk was ended: it ran past twice its planned time.';
+let walk = null; // { rec, r, hw, left, lastMatch, fixSeen, lock, lockFailed, toldLock, armed, toldMove, hadDot }
+const TYPED = { Int32Array, Uint32Array, Int16Array, Uint16Array, Uint8Array, Float32Array, Float64Array };
+// a route holds typed arrays; storage holds text. Keep each array's kind so the route comes back exactly as it was drawn.
+const freeze = (v) => (ArrayBuffer.isView(v) ? { __t: v.constructor.name, a: Array.from(v, (x) => (Number.isInteger(x) ? x : Math.round(x * 100) / 100)) } : Array.isArray(v) ? v.map(freeze) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, freeze(x)])) : v);
+const thaw = (v) => (Array.isArray(v) ? v.map(thaw) : v && typeof v === 'object' ? (v.__t && TYPED[v.__t] && Array.isArray(v.a) ? new TYPED[v.__t](v.a) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, thaw(x)]))) : v);
+const walkLate = (rec) => Date.now() - rec.startedAt > WALK.backstop * rec.planned * 1000;
+function walkGuard() { if (!walk) return false; toast(WALK_LOCKED, 3200); return true; }
+// the one line that says a walk is on: how far along the high-water mark is, once the phone has said where it is
+function walkLine() { const tot = `${fmt.dist(walk.rec.dist)} ${fmt.du()}`; return walk.fixSeen ? `Walking · ${fmt.dist(walk.hw)} of ${tot}` : `Walking · ${tot}`; }
+// the button that swaps in place, with its line above and, when the screen cannot be kept awake, one sentence below
+function walkBtn(r) {
+  if (!walk) return '<button type="button" class="btn wide" data-act="walk" data-walk="off">Start walk</button>';
+  if (walk.r !== r) return '';
+  const armed = !!walk.armed && Date.now() - walk.armed <= WALK.armMs;
+  return `<span class="lab" data-walk-line>${esc(walkLine())}</span><button type="button" class="btn wide" data-act="walk" data-walk="${armed ? 'armed' : 'on'}">${armed ? 'Tap again to end' : 'End walk'}</button>${walk.lockFailed ? `<p class="note warn" data-walk-note>${ic('info')}<span>${WALK_NOLOCK}</span></p>` : ''}`;
+}
+// update the two places the line shows without redrawing the pane, so a fix cannot undo a half-made tap
+function walkPaint() {
+  if (!walk) return;
+  const line = walkLine(), a = $('#detail [data-walk-line]'), b = $('#peek span');
+  if (a) a.textContent = line; if (b) b.textContent = line;
+  if (!!walk.lockFailed !== !!$('#detail [data-walk-note]')) renderDetail();
+}
+// the screen lock: asked for at Start, again each time the page comes back, and let go at every ending
+async function walkLock() {
+  const w = walk; if (!w || w.lock || document.visibilityState !== 'visible') return;
+  try {
+    if (!navigator.wakeLock) throw new Error('not offered');
+    const lock = await navigator.wakeLock.request('screen');
+    if (walk !== w) { Promise.resolve(lock.release()).catch(() => {}); return; }
+    w.lock = lock; w.lockFailed = false;
+    lock.addEventListener('release', () => { if (w.lock !== lock) return; w.lock = null; if (walk === w && document.visibilityState === 'visible') walkLock(); });
+  } catch (e) { if (walk !== w) return; w.lockFailed = true; if (!w.toldLock) { w.toldLock = true; toast(WALK_NOLOCK, 5200); } }
+  walkPaint();
+}
+function walkBegin(rec, r, p, byTap) {
+  walkHold(true);
+  walk = { rec, r, hw: +p.hw || 0, left: !!p.left, lastMatch: Date.now(), fixSeen: false, lock: null, lockFailed: false, toldLock: false, armed: 0, toldMove: false, hadDot: byTap && here.state !== 'idle' };
+  // the dot and follow come on by themselves
+  if (here.state === 'idle') hereStart(true); else if (here.state === 'wait') { here.wantFollow = true; hereSet('wait'); } else { hereSet('follow'); hereCentre(350); }
+  walkLock(); renderDetail(); walkPaint();
+}
+function walkStart() {
+  const r = live.routes[live.sel]; if (!r || walk) return;
+  const copy = {}, plan = {};
+  for (const k of Object.keys(r)) if (k !== 'gr' && k !== 'uid' && k !== 'tl') copy[k] = r[k];
+  for (const k of Object.keys(DEF)) plan[k] = state[k];
+  const rec = { v: 1, startedAt: Date.now(), planned: Math.max(60, Math.round(timeline(r).total || r.stats.time)), dist: Math.round(r.stats.dist), route: freeze(copy), plan };
+  if (!store.set(WALK_KEY, rec) || !store.set(WALKP_KEY, { hw: 0, left: false })) { store.del(WALK_KEY); store.del(WALKP_KEY); return toast('MyWalk could not save this walk on this phone, so it was not started.', 5200); }
+  walkBegin(rec, r, { hw: 0, left: false }, true);
+}
+// at launch: the walked route comes back as it was drawn. Nothing is planned and nothing is renamed.
+function walkRestore(rec) {
+  let r = null; try { r = prepRoute(thaw(rec.route)); } catch (e) { r = null; }
+  if (!r || !r.n || !r.xs || !r.ds || !r.stats) return false;
+  live.routes = [r]; live.sel = 0; live.edited = true; live.history = [];
+  renderCards(); drawRoutes(); drawProfile(); fitRoute(false);
+  walkBegin(rec, r, store.get(WALKP_KEY, {}) || {}, false);
+  return true;
+}
+function walkEnd(how) {
+  const w = walk; if (!w) return;
+  walk = null; store.del(WALK_KEY); store.del(WALKP_KEY); walkHold(false);
+  if (w.lock) { const l = w.lock; w.lock = null; Promise.resolve(l.release()).catch(() => {}); }
+  if (w.hadDot && here.state !== 'idle') hereSet(here.state); else hereOff();
+  renderCards();
+  if (how === 'arrived') toast(`You've arrived. Walk ended after ${fmt.dur((Date.now() - w.rec.startedAt) / 1000)}.`, 6000);
+  else if (how === 'late') toast(WALK_LATE, 6000);
+}
+// End walk takes two taps close together: the screen is awake, and the phone may be in a pocket
+function walkTap() {
+  if (!walk) return walkStart();
+  if (walk.armed && Date.now() - walk.armed <= WALK.armMs) return walkEnd('tap');
+  const w = walk; w.armed = Date.now(); renderDetail();
+  setTimeout(() => { if (walk === w && w.armed && Date.now() - w.armed >= WALK.armMs) { w.armed = 0; renderDetail(); } }, WALK.armMs + 60);
+}
+// Each fix: note that the start has been left, move the high-water mark, and see whether this is the finish.
+// The mark only moves forward, and only as far ahead as a walker could have got since the last fix that matched the route. That keeps a
+// loop from reading "finished" at its own door, and lets the mark catch up after the phone has been locked for a while.
+function walkFix(fx) {
+  const w = walk, r = w.r, n = r.n, L = r.ds[n - 1], now = Date.now();
+  w.fixSeen = true;
+  if (fx.acc <= WALK.fixM) {
+    const kx = Math.cos(fx.lat * Math.PI / 180), X = fx.lon * 1e5, Y = fx.lat * 1e5, M = 1.1132; // 1e-5 of a degree is about 1.11 m
+    const end = Math.hypot((r.xs[n - 1] - X) * kx, r.ys[n - 1] - Y) * M;
+    if (end > WALK.leftM) w.left = true;
+    const lo = w.hw - WALK.behindM, hi = w.hw + WALK.aheadM + (now - w.lastMatch) / 1000 * WALK.paceMs, tol = Math.max(WALK.nearM, fx.acc);
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < n - 1; i++) {
+      if (r.ds[i + 1] < lo) continue; if (r.ds[i] > hi) break;
+      const ax = (r.xs[i] - X) * kx, ay = r.ys[i] - Y, ux = (r.xs[i + 1] - r.xs[i]) * kx, uy = r.ys[i + 1] - r.ys[i], uu = ux * ux + uy * uy;
+      let t = uu ? -(ax * ux + ay * uy) / uu : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const along = r.ds[i] + t * (r.ds[i + 1] - r.ds[i]); if (along < lo || along > hi) continue;
+      const d = Math.hypot(ax + t * ux, ay + t * uy) * M;
+      if (d <= tol && d < bd - 0.5) { bd = d; best = along; }
+    }
+    if (best >= 0) { w.lastMatch = now; if (best > w.hw) w.hw = best; }
+    store.set(WALKP_KEY, { hw: Math.round(w.hw), left: w.left });
+    if (end <= WALK.arriveM && w.left && (w.hw >= WALK.most * L || now - w.rec.startedAt >= w.rec.planned * 500)) return walkEnd('arrived');
+  }
+  walkPaint();
+}
+// Plan controls are held while a walk is on, so a brush against the slider cannot change or end it. They are taken out of reach
+// (inert: no focus, no taps, no dragging) and a tap that lands on one is answered with one sentence. The page still scrolls under a finger.
+const WALK_HELD = '#open-saved, #asksec, #where, #targetsec, #setup, .rhead, #cards, #to-classics';
+function walkHold(on) { for (const el of document.querySelectorAll(WALK_HELD)) el.inert = on; }
+function bindWalk() {
+  const p = $('#panel'), over = (ev) => [...document.querySelectorAll(WALK_HELD)].some((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom; });
+  p.addEventListener('click', (ev) => { if (!walk || !over(ev)) return; ev.stopPropagation(); ev.preventDefault(); toast(WALK_LOCKED, 3200); }, true);
+  // a browser too old for inert: the control's own handlers never hear the change, and the control is put back
+  for (const t of ['input', 'change']) p.addEventListener(t, (ev) => { if (!walk || !ev.target.closest || !ev.target.closest(WALK_HELD)) return; ev.stopPropagation(); renderTarget(); }, true);
+}
+
 // ------------------------------------------------------------------ where I am
 // The phone's position is read only while the dot is on, or once for "Start from my location". It is never sent anywhere. A start taken
 // from it is saved with the plan like any other start, under the label "My location", never under a street name.
@@ -1132,17 +1258,18 @@ const here = { watch: null, fix: null, mk: null, ring: null, state: 'idle' };
 const HERE_LABEL = 'My location', HERE_MAX_M = 100;
 const HERE_TITLE = { idle: 'Show where I am', wait: 'Finding where you are', on: 'Follow me on the map', follow: 'Stop showing where I am' };
 const HERE_DENIED = 'Location is off for MyWalk, so the map cannot show where you are. Planning works without it.', HERE_NOFIX = 'No location fix right now. Planning works without it.';
-function hereSet(st) { here.state = st; const b = $('#bhere'); b.dataset.state = st; b.setAttribute('aria-pressed', String(st === 'follow')); b.title = HERE_TITLE[st]; b.setAttribute('aria-label', HERE_TITLE[st]); }
+function hereSet(st) { here.state = st; const b = $('#bhere'), t = walk && st === 'on' ? 'Follow me again' : walk && st === 'follow' ? 'Stop following' : HERE_TITLE[st]; b.dataset.state = st; b.dataset.walk = walk ? '1' : '0'; b.setAttribute('aria-pressed', String(st === 'follow')); b.title = t; b.setAttribute('aria-label', t); }
 // the ring is the fix's stated accuracy, drawn to the map's scale
 function hereRing() { if (!here.mk || !here.fix || !map) return; const mpp = 78271.517 * Math.cos(here.fix.lat * Math.PI / 180) / Math.pow(2, map.getZoom()); here.ring.style.width = here.ring.style.height = Math.min(2 * here.fix.acc / mpp, 4000).toFixed(1) + 'px'; }
 // centre on the fix in the part of the map the sheet leaves showing
-function hereCentre(ms) { const H = $('#mapwrap').clientHeight, sheet = isPhone() ? Math.min(sheetH(), H * 0.6) : 0; map.easeTo({ center: [here.fix.lon, here.fix.lat], zoom: Math.max(map.getZoom(), 15), offset: [0, -sheet / 2], duration: ms }); }
+function hereCentre(ms) { const H = $('#mapwrap').clientHeight, sheet = isPhone() ? Math.min(sheetH(), H * 0.6) : 0; map.easeTo({ center: [here.fix.lon, here.fix.lat], zoom: Math.max(map.getZoom(), 15), offset: [0, -sheet / 2], duration: ms }, { hereMove: true }); }
 function hereFix(p) {
   const c = p.coords; here.fix = { lon: c.longitude, lat: c.latitude, acc: c.accuracy || 0 };
   if (!here.mk) { const el = document.createElement('div'); el.className = 'mk here'; el.innerHTML = '<i></i>'; here.ring = el.firstChild; here.mk = new maplibregl.Marker({ element: el }).setLngLat([here.fix.lon, here.fix.lat]).addTo(map); const first = el.parentNode.querySelector('.maplibregl-marker'); if (first !== el) el.parentNode.insertBefore(el, first); /* under the pins, so the start's S stays readable */ }
   else here.mk.setLngLat([here.fix.lon, here.fix.lat]);
   hereRing();
-  if (here.state === 'wait') { hereSet('on'); hereCentre(600); } else if (here.state === 'follow') hereCentre(350);
+  if (here.state === 'wait') { hereSet(here.wantFollow ? 'follow' : 'on'); hereCentre(600); } else if (here.state === 'follow') hereCentre(350);
+  if (walk) walkFix(here.fix);
 }
 function hereOff(msg) {
   if (here.watch !== null && navigator.geolocation) navigator.geolocation.clearWatch(here.watch);
@@ -1150,19 +1277,27 @@ function hereOff(msg) {
   hereSet('idle'); if (msg) toast(msg, 4600);
 }
 // one button, three taps: show the dot, follow it, put it away. Dragging the map while following drops back to just showing it.
+// begin listening; "follow" asks for follow as soon as the first fix lands
+function hereStart(follow) {
+  if (!navigator.geolocation) return toast(HERE_NOFIX, 4600);
+  here.wantFollow = !!follow; hereSet('wait');
+  // Refused: say so and stop. No fix yet: say so and stop, unless a walk is on, which needs the first fix whenever it comes.
+  // A passing "position unavailable" once the dot is showing is normal (a tunnel, a pause between readings): keep the dot and keep listening.
+  here.watch = navigator.geolocation.watchPosition(hereFix, (e) => { if (e && e.code === 1) hereOff(HERE_DENIED); else if (here.state === 'wait' && !walk) hereOff(HERE_NOFIX); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+// follow is dropped by anything that moves the map away from the dot. During a walk that is said once, and the button turns solid blue.
+function leaveFollow() { if (here.state !== 'follow') return; hereSet('on'); if (walk && !walk.toldMove) { walk.toldMove = true; toast('Map moved. Tap the blue arrow to follow again.', 4600); } }
 function hereTap() {
-  if (here.state === 'idle') {
-    if (!navigator.geolocation) return toast(HERE_NOFIX, 4600);
-    hereSet('wait');
-    // Refused: say so and stop. No fix yet: say so and stop. A passing "position unavailable" once the dot is showing is normal
-    // (a tunnel, a pause between readings): keep the last dot and keep listening.
-    here.watch = navigator.geolocation.watchPosition(hereFix, (e) => { if (e && e.code === 1) hereOff(HERE_DENIED); else if (here.state === 'wait') hereOff(HERE_NOFIX); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
-    return;
-  }
+  if (here.state === 'idle') return hereStart(!!walk);
   if (here.state === 'on') { hereSet('follow'); return hereCentre(350); }
+  if (walk) { if (here.state === 'follow') hereSet('on'); return; } // during a walk the dot stays: this button only turns follow on and off
   hereOff();
 }
-function bindHere() { $('#bhere').onclick = hereTap; map.on('dragstart', () => { if (here.state === 'follow') hereSet('on'); }); map.on('zoom', hereRing); }
+function bindHere() {
+  $('#bhere').onclick = hereTap; map.on('dragstart', leaveFollow); map.on('zoom', hereRing);
+  // the page's own camera moves (fit the route, go to a turn, a flyover) leave follow too; the dot's own re-centring does not
+  for (const fn of ['easeTo', 'flyTo', 'jumpTo']) { const real = map[fn].bind(map); map[fn] = (opts, data) => { if (opts && opts.center !== undefined && !(data && data.hereMove)) leaveFollow(); return real(opts, data); }; }
+}
 // "Start from my location": the fix the dot already has, or one fresh reading. Refused when it is too rough to mean a street.
 function startFromHere() {
   const use = (fx) => {
@@ -1197,6 +1332,7 @@ async function openOnHome() {
 // iOS can bring the app back without reloading it: apply the same rule when the page becomes visible again
 async function resumed() {
   if (!live.ready) return;
+  if (walk) { markSeen(); if (walkLate(walk.rec)) walkEnd('late'); else walkLock(); return; } // a walk outranks Home's rule; it is checked against its own limit instead
   const away = awayLong(); markSeen();
   if (away && await openOnHome()) { renderStops(); renderTarget(); drawMarkers(); persist(); schedulePlan(0); }
 }
@@ -1244,6 +1380,7 @@ function showSugg(slot, list, hd, none) {
 }
 function closeSugg() { const b = $('#sugg'); if (b) b.remove(); sugg = null; }
 async function setSlot(slot, lon, lat, label) {
+  if (walkGuard()) { drawMarkers(); return false; }
   const s = await snapTo(lon, lat, 4000);
   if (!s) { toast('No walkable street or path within 4 km of that point.'); return false; }
   const val = { v: s.v, lon: s.lon, lat: s.lat, label: label || labelFor(s.lon, s.lat, s.name) };
@@ -1411,7 +1548,7 @@ function bindControls() {
 let planT = 0, planId = 0, planStarted = 0;
 function schedulePlan(ms) { clearTimeout(planT); planT = setTimeout(runPlan, ms === undefined ? 180 : ms); }
 function runPlan() {
-  if (!live.ready || !state.start) return;
+  if (walk || !live.ready || !state.start) return;
   if (state.shape === 'oneway' && !state.end) { live.routes = []; renderCards('Pick a finish and the route will appear here.'); drawRoutes(); drawProfile(); return; }
   const vias = state.vias.filter(Boolean).map((v) => v.v);
   planId++; planStarted = performance.now();
@@ -1543,6 +1680,7 @@ function renderCards(emptyMsg) {
   const r = live.routes[live.sel];
   $('#peek').innerHTML = `<b>${esc(r.title)}</b><span class="num">${fmt.dist(r.stats.dist)} ${fmt.du()} · ${fmt.elev(r.stats.asc)} ${fmt.eu()} · ${fmt.dur(timeline(r).total)}</span>`;
   renderDetail();
+  walkPaint();
 }
 // cafes close to the line through the middle of the walk; fountains and restrooms anywhere on it
 function stopsFor(r) {
@@ -1601,6 +1739,7 @@ function renderDetail() {
     <div><span class="lab">Within a block of this route · show on the map</span><div class="acts" style="margin-top:8px">${tog('water', st.water, ' water fountains')}${tog('wc', st.wc, ' restrooms')}${tog('cafe', null, 'Cafés')}${tog('peak', null, 'Viewpoints')}</div></div>`;
   }
   host.innerHTML = `<div class="pane" style="--c:${c}">
+    ${walkBtn(r)}
     <button type="button" class="btn wide" data-act="export">${ic('dl')}Send to Strava or Garmin</button>
     <div class="tools">
       <button type="button" class="tool" data-act="save" title="Keep in this browser">${ic('save')}Save</button>
@@ -1628,7 +1767,7 @@ function bindCards() {
     const r = live.routes[live.sel]; if (!r) return;
     const tab = ev.target.closest('[data-tab]'); if (tab) { ui.tab = tab.dataset.tab; saveUi(); renderDetail(); $('#detail .tabbody').classList.add('enter'); return; }
     const act = ev.target.closest('[data-act]');
-    if (act) { const a = act.dataset.act; if (a === 'export') openExport(r); else if (a === 'save') saveRide(r); else if (a === 'share') shareRide(r); else if (a === 'fly') startFly(); else if (a === 'reverse') reverseRoute(); return; }
+    if (act) { const a = act.dataset.act; if (a === 'walk') walkTap(); else if (a === 'export') openExport(r); else if (a === 'save') saveRide(r); else if (a === 'share') shareRide(r); else if (a === 'fly') startFly(); else if (a === 'reverse') reverseRoute(); return; }
     const ly = ev.target.closest('[data-layer]'); if (ly) { const k = ly.dataset.layer; state.layers[k] = !state.layers[k]; const cb = $('#ly-' + k); if (cb) cb.checked = state.layers[k]; applyLayers(); persist(); renderDetail(); if (state.layers[k]) fitRoute(true); return; }
     const cl = ev.target.closest('[data-climb]'); if (cl) { const [a, b] = cl.dataset.climb.split(',').map(Number); focusSpan(r, a, b); return; }
     const stp = ev.target.closest('[data-stop]');
@@ -1636,7 +1775,7 @@ function bindCards() {
     const cue = ev.target.closest('[data-cue]'); if (cue) { const i = +cue.dataset.cue; map.easeTo({ center: [r.xs[i] * 1e-5, r.ys[i] * 1e-5], zoom: Math.max(map.getZoom(), 14.5), duration: 700 }); setCursor(i); }
   });
 }
-function selectRoute(i) { live.sel = i; previewRoute(-1); renderCards(); drawRoutes(); drawProfile(); fitRoute(true); }
+function selectRoute(i) { if (walk) return; live.sel = i; previewRoute(-1); renderCards(); drawRoutes(); drawProfile(); fitRoute(true); }
 
 // ------------------------------------------------------------------ route drawing
 function lineCoords(r, a, b) { const out = []; for (let i = a; i <= b; i++) out.push([r.xs[i] * 1e-5, r.ys[i] * 1e-5]); return out; }
@@ -1721,6 +1860,7 @@ function drawHandles() {
 }
 async function applyEdit(ctrl) {
   const r = live.routes[live.sel]; if (!r) return;
+  if (walkGuard()) { drawRoutes(); return; }
   $('#pbar').classList.add('on'); $('#pbar i').style.width = '60%';
   worker.postMessage({ t: 'profile', profile: engineProfile() });
   const m = await rpc({ t: 'reroute', req: { ctrl, meta: Object.assign({}, r.meta) } });
@@ -1806,6 +1946,7 @@ function bindMap() {
   });
 }
 function openCtx(ev) {
+  if (walk) return;
   const c = $('#ctx'), { lng, lat } = ev.lngLat;
   const items = [['start', 'Start here', 'S', '']];
   if (state.start) { if (state.vias.filter(Boolean).length < 4) items.push(['new', 'Walk through here', '+', ' via']); if (state.shape === 'oneway') items.push(['end', 'Finish here', 'E', ' end']); }
@@ -2208,6 +2349,7 @@ function openClassic(c) {
   return openRide({ name: c.name, ctrl: c.pts.map((p) => [p[0] * 1e5, p[1] * 1e5]), shape: c.shape || 'loop', start: c.label });
 }
 async function openRide(e) {
+  if (walkGuard()) return;
   if (Array.isArray(e.track)) { const n = Math.floor(e.track.length / 3), xs = new Int32Array(n), ys = new Int32Array(n), zs = new Float32Array(n); for (let i = 0; i < n; i++) { xs[i] = e.track[i * 3]; ys[i] = e.track[i * 3 + 1]; zs[i] = e.track[i * 3 + 2]; } return showTrack(xs, ys, zs, e.name); }
   const pf = sanitizeProfile(e.profile); if (pf) Object.assign(state, pf);
   const vs = []; for (const c of (e.ctrl || []).slice(0, 40)) { if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue; const s = await snapTo(c[0] * 1e-5, c[1] * 1e-5, 1500); if (s) vs.push(s); }
@@ -2236,6 +2378,7 @@ async function importFile(f) {
   } catch (e) { toast('That file did not contain a GPX or TCX track.'); }
 }
 async function showTrack(xs, ys, zs, name) {
+  if (walkGuard()) return;
   clearTimeout(planT); planId++;
   const m = await rpc({ t: 'analyze', xs, ys, zs, name });
   if (!m || !m.route) return toast('Could not read that track.');
@@ -2393,25 +2536,30 @@ async function boot() {
   DEM.ready = fetchBin(MAN.files.dem, true).then(loadDem);
   packs.base = fetchBin(MAN.files.base, true).then(readPack);
   DEM.ready.catch(fail); packs.base.catch(fail);
-  try { initMap(); bindMap(); bindHere(); } catch (e) { return fail(new Error('This browser could not start WebGL for the map.')); }
-  fetchBin(MAN.files.pois, true).then((b) => { loadGaz(JSON.parse(new TextDecoder().decode(b))); applyLayers(); if (live.routes.length) { nameRoutes(); renderCards(); } }).catch(fail);
+  try { initMap(); bindMap(); bindHere(); bindWalk(); } catch (e) { return fail(new Error('This browser could not start WebGL for the map.')); }
+  fetchBin(MAN.files.pois, true).then((b) => { loadGaz(JSON.parse(new TextDecoder().decode(b))); applyLayers(); if (live.routes.length) { if (!walk) nameRoutes(); /* a walk in progress keeps the name and colour it started with */ renderCards(); } }).catch(fail);
   try {
     const g = await fetchBin(MAN.files.graph, true);
     $('#loadmsg').textContent = 'Wiring up 585,000 junctions for routing.';
     await startWorker(g);
     live.ready = true;
     // re-anchor stored points on this build of the network
+    // a walk that was on when the app closed: its own plan comes back first, whether the walk is restored or has timed out
+    const wrec = store.get(WALK_KEY, null), wok = !!wrec && Number.isFinite(wrec.startedAt) && Number.isFinite(wrec.planned) && !!wrec.route, wlate = wok && walkLate(wrec);
+    if (wok && wrec.plan) Object.assign(state, wrec.plan);
     const fix = async (p) => { if (!p) return null; const s = await snapTo(p.lon, p.lat, 2500); return s ? { v: s.v, lon: s.lon, lat: s.lat, label: p.label } : null; };
     state.start = await fix(state.start); state.end = await fix(state.end);
     const vs = []; for (const v of state.vias) { const f = await fix(v); if (f) vs.push(f); } state.vias = vs;
     // Home on launch: a fresh walk starts from Home, unless a plan was being made here in the last half hour. Read the stamp before renewing it.
     const away = awayLong(); markSeen();
-    if (away && await openOnHome()) persist(); // saved at once, so a second launch a minute later still finds Home
+    if (!wok && away && await openOnHome()) persist(); // saved at once, so a second launch a minute later still finds Home. A walk, restored or just timed out, keeps its own plan.
     if (state.start && state.start.label === HOME_LABEL && !atHome()) state.start.label = labelFor(state.start.lon, state.start.lat, '');
     if (!state.start) { const s = await snapTo(-122.3937, 37.7955, 2500); state.start = { v: s.v, lon: s.lon, lat: s.lat, label: 'Ferry Building, San Francisco' }; }
     $('#loading').hidden = true;
     renderStops(); renderTarget(); drawMarkers(); renderCards(); streetLabels();
-    if (/^#r-/.test(location.hash) && cap.db) openFromHash(); else runPlan();
+    if (wrec && (!wok || wlate)) { store.del(WALK_KEY); store.del(WALKP_KEY); if (wlate) toast(WALK_LATE, 6000); }
+    if (wok && !wlate && walkRestore(wrec)) { /* the walked route is back on screen; nothing is planned */ }
+    else if (/^#r-/.test(location.hash) && cap.db) openFromHash(); else runPlan();
   } catch (e) { fail(e); }
 }
 boot();

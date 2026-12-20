@@ -1,34 +1,35 @@
 # MyWalk — handoff
 
-**Status:** v1.09 committed locally (start search ignores punctuation); live at https://epicminds-eng.github.io/mywalk/ is v1.08 until Chad approves the next push (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served. Nothing from v1.05 on has been reported back from the phone yet.
+**Status:** v1.10 (Start walk / End walk) and v1.09 (start search ignores punctuation) are committed locally; live at https://epicminds-eng.github.io/mywalk/ is v1.08 until Chad approves the next push (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served. Nothing from v1.05 on has been reported back from the phone yet.
 
-## This round (Chad waived one build per push, 2026-12-19)
-Each of the four passes the full gate at its own commit. Only v1.08 reverts cleanly: the others share the start row, the suggestions box, VERSION and this file, so reverting a middle one conflicts and leaves a tree the gate never ran on.
-- Later builds, each its own number: Start walk / End walk (adds "an active walk is restored" to Home's launch rule; ends within 25 m of the finish with an 80% high-water mark or half the planned time; a walk older than twice its planned time ends at launch); cross-street search; the Golden Gate west sidewalk barred by name. "Follow the route" and "offline" go back to the board.
+## v1.10 Start walk / End walk (board ask 5; Chad's rulings, the chair's where he had not ruled)
+- One button leads the selected route's pane and swaps in place: Start walk, End walk, "Tap again to end" (two taps within 4 s). The export button keeps its accent; creative wanted it quieted, which is Chad's call.
+- Start freezes the route and its plan in `fogline:walk` (written once, about 5 KB for 2 mi) and progress in `fogline:walkp`. A relaunch redraws that route as it was, plans nothing, and asks for the position and the screen lock again without a tap.
+- The summary line of the collapsed sheet and a line above the button read "Walking · 1.2 of 4.0 mi". The mark only moves forward, at most 120 m plus 1.5 m/s since the last fix that matched the route.
+- Ends: two taps; arrival (fix good to 50 m, within 25 m of the finish, the start left by 50 m, and 80% covered or half the planned time gone); or by itself at twice the planned time, checked at launch and on every return. A late end keeps its plan; Home's rule is skipped for that open.
+- Home's 30-minute rule waits while a walk is on, at launch and on return (contrarian found it would have reset the start mid-walk).
+- The dot and follow come on at Start. During a walk the locate button never puts the dot away; a drag, "fit", a turn or a flyover leaves follow, the button turns solid blue ("Follow me again") and one sentence says so once.
+- Screen awake: asked for at Start, at relaunch, on return and when the phone lets it go; released at every ending. If it is refused or missing, one line under End walk says so.
+- Plan controls (stops, shape, target, setup, cards, More ideas, Walks, classics) are inert during a walk; a tap on one says "End the walk to change the plan." Reverse answers the same. Save, export and Flyover still work.
+- Location refused: the walk still starts, one sentence, no dot. No fix yet: it keeps listening.
+- ui.test.js: `walk` pass at 390 and 1194 with a stand-in position, screen lock and clock; 60 mutants. The first mutant run caught three weak fixtures (a reload renews the last-used stamp; a loop that passes its own start let the 80% rule stand in for the time rule), all fixed.
 
-## v1.08 Where I am
-- A locate button in the map buttons, after "fit". Tap one: a blue dot with a ring the size of the fix's stated accuracy, centred in the part of the map the sheet leaves showing. Tap two: the map follows the dot; dragging the map drops back to showing. Tap three: the dot goes and the watch is stopped. The position is read only while the dot is on.
-- Refused, or no fix yet: one sentence in the toast and the button returns to idle. A passing "position unavailable" once the dot shows keeps the dot (found in the emulator: it fires between fixes).
-- "Start from my location" leads the start field's box only (not stops, not the map's tap menu, which the spec had). Return never picks it. The start is saved like any other under the label "My location", never a street name; a fix rougher than 100 m is refused with its figure.
-- `--here` is a new colour in all three theme blocks; blue means the walker's position and nothing else. The dot sits under the pins, so at the start itself only its ring shows.
-- ui.test.js: `whereIAm` pass at 390 and 1194, 16 checks, with the Ferry Building and Coit Tower as the browser's position; 17 mutants.
-
-## v1.07 Home · v1.06 start search · v1.05 icon
-- Home: `fogline:home` holds a longitude and a latitude only; the field reads "Home"; the start row's button sets, returns, and with two taps forgets; a launch or a return after 30 minutes away (`fogline:seen`) opens on Home as a fresh walk.
-- Search: a no-match note with the pick glyph; a leading all-digit word dropped only when nothing else matched; from v1.09 punctuation is ignored on both sides ("123 market st." finds Market Street, "fishermans wharf" finds Fisherman's Wharf; a typed latitude, longitude still works). A road is one stored point, not a door. Exact-address lookup is skipped for now (Chad).
-- Icon: icons/icon.svg byte for byte; PNGs drawn from it and compared pixel for pixel; "any"; the header keeps the asphalt mark.
+## Earlier builds
+- v1.09 search ignores punctuation. v1.08 Where I am (dot, follow, "Start from my location", `--here` blue). v1.07 Home (`fogline:home` holds a longitude and a latitude only). v1.06 no-match note and house-number strip. v1.05 icon from icons/icon.svg.
+- Exact-address lookup is skipped for now (Chad). Cross-street search and the Golden Gate west sidewalk barred by name are later builds; turn prompts ("Follow the route") and offline go back to the board.
 
 ## What's rough
-- Home's 30-minute rule needs the app closed for half an hour to see. Re-adding the app for the new icon clears its storage, Home included.
-- A saved walk or GPX export of a walk from Home or from "My location" carries the route's own coordinates.
-- The zoom (16/15, seen once at v1.03) is parked: not reproduced, not fixed. v1.04's layout fixes were never seen on the phone.
-- West sidewalk rule marks 5 of 6 west edges. Golden Gate Ferry timetable ended 2026-12-12. No licence is stated for the original artifact's code.
+- End walk is out of sight when the sheet is collapsed (only the "Walking" line shows); nothing was added there.
+- Held controls look the same as live ones; only the sentence says they are held.
+- A runner who outpaces 1.5 m/s while the phone is locked can leave the mark behind; arrival then waits for half the planned time or a tap.
+- A walk in progress cannot be reloaded without the 10.9 MB of map data arriving again (no offline yet), so a relaunch on weak signal can sit on the loading panel with End walk out of reach.
+- The zoom (16/15, seen once at v1.03) is parked. West sidewalk rule marks 5 of 6 west edges. Golden Gate Ferry timetable ended 2026-12-12. No licence is stated for the original artifact's code.
 
 ## Unverified on device
-The location prompt and whether iOS asks again at each launch; the dot, follow and drag by finger; "Start from my location" outdoors; Home on a real launch and resume; the no-match note with the keyboard up; the new icon; share sheet; download in the installed app.
+Everything in v1.10: the screen staying awake in the installed app (the contrarian seat read WebKit bug 254545 as fixed for home-screen apps in iOS 18.4; not checked here, older versions unknown), whether the position resumes after the phone was locked, the location prompt at a relaunch with no tap, pocket touches, fix accuracy at the door, the blue button by finger. Also still: the dot and follow, "Start from my location" outdoors, Home on a real launch, the new icon, share sheet, download in the installed app.
 
 ## Where the pieces live
-index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons). `ONLY=<pass>` runs one UI pass.
+index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons). `ONLY=<pass>` runs one UI pass; `WIDTH=390` with `ONLY=walk` runs it at one width.
 
 ## Next step
-v1.10 Start walk / End walk (board ask 5): the dot and follow come on at Start, the screen is kept awake with a plain line when it cannot be, and a way back to following after a drag. Then Chad's approval for a push.
+Chad's approval to push v1.09 and v1.10, then `node test/live.test.js`. Phone check: read the iOS version first; start a walk indoors; lock the phone mid-walk and unlock; force-quit and reopen; tap a turn while following; finish a loop.
