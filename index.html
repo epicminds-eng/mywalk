@@ -1,9 +1,16 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MyWalk - Bay Area Walk Planner</title>
-<meta name="claude:search" content="MyWalk is a walking route planner for the San Francisco Bay Area. Choose a start and a distance or time, and it draws loop, out-and-back or one-way walks on a map, with elevation, hills, turn-by-turn directions, ferries, trains and GPX export. A full-screen map with a floating planner panel. Also called a walk planner, hike route builder or pedestrian trip planner.">
-<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="MyWalk is a walking route planner for the San Francisco Bay Area. Choose a start and a distance or time, and it draws loop, out-and-back or one-way walks on a map, with elevation, hills, turn-by-turn directions, ferries, trains and GPX export. A full-screen map with a floating planner panel. Also called a walk planner, hike route builder or pedestrian trip planner.">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Condensed:wght@500;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap">
+<style>
+/* Base rules the artifact host wrapped the page in. Kept word for word so the port behaves the same. */
+:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
+</style>
 <style>
 /* Layout: a full-bleed map; the planner floats over its left edge as one rounded rail; map controls and the elevation strip are frosted panels. */
 :root {
@@ -77,6 +84,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .mark::before { content: ""; position: absolute; left: 21px; top: -8px; width: 4.5px; height: 52px; background: var(--paint); transform: rotate(18deg); border-radius: 2px; }
 .mark::after { content: ""; position: absolute; left: 8px; top: -8px; width: 2.5px; height: 52px; transform: rotate(18deg); background: repeating-linear-gradient(to bottom, var(--stripe) 0 7px, transparent 7px 13px); }
 .brand h1 { font: 700 23px/1 var(--cond); letter-spacing: .075em; text-transform: uppercase; margin: 0; }
+.brand h1 .ver { font: 600 .56em/1 var(--cond); letter-spacing: .05em; color: var(--ink3); margin-left: .5em; text-transform: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .brand p { margin: 3px 0 0; font: 500 12px/1 var(--semi); color: var(--ink3); letter-spacing: .02em; }
 .brand .sp { flex: 1; }
 .ghost { height: 32px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); display: inline-flex; align-items: center; gap: 6px; font: 600 13px/1 var(--semi); color: var(--ink2); white-space: nowrap; box-shadow: var(--sh1); transition: border-color .12s, color .12s, background .12s, transform .08s; }
@@ -474,13 +482,15 @@ details.fine p { margin: 6px 0 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 </style>
+</head>
+<body>
 <div id="app">
   <aside id="panel" aria-label="Walk planner">
     <div class="grab" id="grab" role="button" tabindex="0" aria-label="Resize the planner sheet"><i></i><div id="peek"></div></div>
     <header class="brand">
       <div class="mark" aria-hidden="true"></div>
       <div>
-        <h1>MyWalk</h1>
+        <h1>MyWalk<small class="ver" data-ver></small></h1>
         <p>Bay Area walk planner</p>
       </div>
       <span class="sp"></span>
@@ -533,7 +543,7 @@ details.fine p { margin: 6px 0 0; }
         <button type="button" class="classics" id="to-classics"><svg class="i"><use href="#i-flag"/></svg><span><b>Walk a classic instead</b><span>Golden Gate Bridge, Crissy Field, Lands End, Twin Peaks and 4 more</span></span><svg class="i"><use href="#i-chevr"/></svg></button>
       </section>
 
-      <details class="fine"><summary><svg class="i"><use href="#i-chevr"/></svg>About the map data and timetables</summary><p>Roads, paths, trails and stops from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (<span id="built"></span>); elevation from USGS / SRTM via Mapzen terrain tiles; basemap tiles by <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>. Timetables from the operators' published feeds: <span id="schednote"></span>. Boats and trains can be cancelled or full, so confirm on the day. Walking times are estimates. The street and path network was first compiled for cycling, so some foot-only trails and stairways may be missing; check signs on the ground.</p></details>
+      <details class="fine"><summary><svg class="i"><use href="#i-chevr"/></svg>About the map data and timetables</summary><p>Roads, paths, trails and stops from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (<span id="built"></span>); elevation from USGS / SRTM via Mapzen terrain tiles; basemap tiles by <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>. Timetables from the operators' published feeds: <span id="schednote"></span>. Boats and trains can be cancelled or full, so confirm on the day. Walking times are estimates. The street and path network was first compiled for cycling, so some foot-only trails and stairways may be missing; check signs on the ground. Adapted from <a href="https://claude.ai/artifact/QTNptEkt2RJK7qngF45bcp" target="_blank" rel="noopener">Fogline</a>, a Claude artifact. MyWalk <span class="num" data-ver></span>.</p></details>
     </div>
   </aside>
 
@@ -1549,6 +1559,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
+const VERSION = 'v1.00'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -3062,6 +3073,7 @@ function showCoach() {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  $$('[data-ver]').forEach((e) => { e.textContent = VERSION; });
   $('#built').textContent = MAN.built; $('#schednote').textContent = schedNote();
   renderStops(); renderTarget(); renderPrefs(); renderCards();
   bindStops(); bindControls(); bindCards(); bindProfile();
