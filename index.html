@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MyWalk - Bay Area Walk Planner</title>
 <meta name="description" content="MyWalk is a walking route planner for the San Francisco Bay Area. Choose a start and a distance or time, and it draws loop, out-and-back or one-way walks on a map, with elevation, hills, turn-by-turn directions, ferries, trains and GPX export. A full-screen map with a floating planner panel. Also called a walk planner, hike route builder or pedestrian trip planner.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#E6EBE8">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0A1315">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MyWalk">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
 /* Barlow, served from vendor/barlow/ (SIL Open Font License 1.1; the licence texts sit beside the files). */
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 400; font-display: swap; src: url(vendor/barlow/barlow-latin-400-normal.woff2) format('woff2'); }
@@ -491,6 +500,23 @@ details.fine p { margin: 6px 0 0; }
   .sheet { width: 100%; border-radius: 20px 20px 0 0; max-height: 100%; padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); border-bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+/* ------------------------------------------------------------------ home-screen app (v1.02) */
+/* Spacing for rules added from here on comes from this scale, lifted from values the page already uses. */
+:root { --s1: 6px; --s2: 8px; --s3: 12px; --s4: 16px; --tap: 44px; }
+@supports (height: 100dvh) { html, body { height: 100dvh; } }
+html, body { overscroll-behavior: none; }
+button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* on a phone the sheet pads itself above the home indicator, so the page must not pad a second time */
+@media (max-width: 820px) { :root { padding-bottom: 0; } }
+/* touch: every small control gets a 44 px target. The drawn size stays as it is; an invisible box around it takes the tap. */
+@media (pointer: coarse) {
+  .ghost, .btn, .tool, .more, .sw, .addstop, .stop .x, .seg button, .tabs button, .step button, details.fine summary { position: relative; }
+  .ghost::after, .btn::after, .tool::after, .more::after, .addstop::after, .stop .x::after, .seg button::after, .tabs button::after, .step button::after, details.fine summary::after, .sw::before { --hit: 1; content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, var(--tap)); height: max(100%, var(--tap)); transform: translate(-50%, -50%); }
+  .step { overflow: visible; }
+  /* the map buttons sit in a clipped, rounded group, so they grow instead */
+  #mapctl button { width: var(--tap); height: var(--tap); }
+}
+@media (pointer: coarse) and (max-width: 820px) { #layers { right: calc(max(var(--s2), env(safe-area-inset-right, 0px)) + var(--tap) + var(--s2)); } }
 </style>
 </head>
 <body>
@@ -682,7 +708,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.01'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.02'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -1908,6 +1934,10 @@ function zipStore(files) {
 }
 const slug = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'walk';
 const cap = { dl: null, sample: null, db: null };
+// outside Claude a file is saved the plain web way: a Blob behind a link with a download name
+function saveBlob(blob, filename) { const a = document.createElement('a'), url = URL.createObjectURL(blob); a.href = url; a.download = filename; a.hidden = true; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+const gpxFile = (text, base) => new File([text], base + '.gpx', { type: 'application/gpx+xml' });
+function canShareFiles() { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [gpxFile('', 'walk')] })); } catch (e) { return false; } }
 function closeOverlay() { $('#overlay').innerHTML = ''; }
 function sheet(html) { const fresh = !$('#overlay .scrim'); $('#overlay').innerHTML = `<div class="scrim${fresh ? ' in' : ''}"><div class="sheet float" role="dialog" aria-modal="true">${html}</div></div>`; const sc = $('#overlay .scrim'); sc.addEventListener('mousedown', (ev) => { if (ev.target === sc) closeOverlay(); }); return $('#overlay .sheet'); }
 function openExport(r) {
@@ -1915,8 +1945,8 @@ function openExport(r) {
   const el = sheet(`<div class="hd"><h2>Send to Strava or Garmin</h2><button type="button" class="ghost sq" data-x aria-label="Close">${ic('x')}</button></div>
     <input class="name" id="ex-name" value="${esc(nm0)}" aria-label="Route name" maxlength="80">
     <p class="num">${fmt.dist(s.dist)} ${fmt.du()} · ${fmt.elev(s.asc)} ${fmt.eu()} climbing · ${fmt.dur(s.time)} · ${r.n.toLocaleString('en-US')} track points${r.cues.length > 2 ? ` · ${r.cues.length - 2} turn cues` : ''}</p>
-    <div class="acts">${cap.dl ? `<button type="button" class="btn" id="ex-zip">${ic('dl')}Download GPX + TCX</button>` : ''}<button type="button" class="${cap.dl ? 'ghost' : 'btn'}" id="ex-copy">${ic('copy')}Copy GPX</button><button type="button" class="ghost" id="ex-copyt">${ic('copy')}Copy TCX</button></div>
-    <p id="ex-msg">${cap.dl ? 'The download is one .zip holding the route as .gpx, a Garmin .tcx course with turn cues and hilltop markers, and a turn sheet as .csv.' : 'File downloads are not available in this view. Copy the GPX, paste it into a text file and save it with a .gpx ending.'}</p>
+    <div class="acts"><button type="button" class="btn" id="ex-zip">${ic('dl')}Download GPX + TCX</button>${canShareFiles() ? `<button type="button" class="ghost" id="ex-share">${ic('share')}Share GPX</button>` : ''}<button type="button" class="ghost" id="ex-copy">${ic('copy')}Copy GPX</button><button type="button" class="ghost" id="ex-copyt">${ic('copy')}Copy TCX</button></div>
+    <p id="ex-msg">The download is one .zip holding the route as .gpx, a Garmin .tcx course with turn cues and hilltop markers, and a turn sheet as .csv.</p>
     <textarea id="ex-text" readonly hidden aria-label="Route file contents"></textarea>
     <div class="dest">
       <div><b>Strava</b><span>On <a href="https://www.strava.com/routes/new" target="_blank" rel="noopener">strava.com/routes/new</a>, use the upload button in the route builder, pick the .gpx and set the sport to Walk or Hike. It then shows up in the Strava app.</span></div>
@@ -1928,9 +1958,14 @@ function openExport(r) {
     if (ev.target.closest('[data-x]')) return closeOverlay();
     if (ev.target.closest('#ex-copy')) return copy(toGpx(r, name()), 'GPX');
     if (ev.target.closest('#ex-copyt')) return copy(toTcx(r, name()), 'TCX');
+    if (ev.target.closest('#ex-share')) {
+      try { await navigator.share({ files: [gpxFile(toGpx(r, name()), slug(name()))], title: name() }); $('#ex-msg').textContent = 'Handed to the share sheet.'; }
+      catch (e) { $('#ex-msg').textContent = e && e.name === 'AbortError' ? 'Sharing cancelled.' : 'Sharing did not go through here. Use the download or Copy GPX instead.'; }
+      return;
+    }
     if (ev.target.closest('#ex-zip')) {
       const base = slug(name()), blob = zipStore([{ name: base + '.gpx', text: toGpx(r, name()) }, { name: base + '.tcx', text: toTcx(r, name()) }, { name: base + '-cues.csv', text: toCues(r) }]);
-      try { await cap.dl.save({ filename: `${base}.zip`, data: blob }); $('#ex-msg').textContent = 'Saved. Unzip it, then upload the .gpx or .tcx.'; }
+      try { if (cap.dl) await cap.dl.save({ filename: `${base}.zip`, data: blob }); else saveBlob(blob, `${base}.zip`); $('#ex-msg').textContent = 'Saved. Unzip it, then upload the .gpx or .tcx.'; }
       catch (e) { $('#ex-msg').textContent = e && e.code === 'declined' ? 'Download cancelled.' : 'The download did not go through here. Use Copy GPX instead.'; }
     }
   });

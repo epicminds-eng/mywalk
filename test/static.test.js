@@ -49,4 +49,21 @@ if (man) {
   const wrong = Object.entries(man.sizes || {}).filter(([f, n]) => !has(f) || fs.statSync(path.join(ROOT, f)).size !== n).map(([f]) => f);
   ok(Object.keys(man.sizes || {}).length > 0 && wrong.length === 0, 'the sizes the manifest gives match the files' + (wrong.length ? ': ' + wrong.join(', ') : ''));
 }
+
+// installable from the home screen: web manifest, icons drawn at the sizes they claim, iOS tags, theme colours tied to the page's own
+const png = (rel) => { try { const b = fs.readFileSync(path.join(ROOT, rel)); return b.slice(1, 4).toString() === 'PNG' ? `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}` : null; } catch (e) { return null; } };
+const manHref = (html.match(/<link rel="manifest" href="([^"]+)"/) || [])[1];
+let wm = null; try { wm = JSON.parse(fs.readFileSync(path.join(ROOT, manHref), 'utf8')); } catch (e) { wm = null; }
+ok(!!wm && wm.name === 'MyWalk' && wm.display === 'standalone', 'the web manifest parses, is named MyWalk and opens standalone');
+ok(!!wm && [wm.start_url, wm.scope].every((u) => typeof u === 'string' && !/^(\/|https?:)/.test(u)), 'the manifest start and scope are relative');
+const icons = wm && Array.isArray(wm.icons) ? wm.icons : [];
+ok(['192x192', '512x512'].every((sz) => icons.some((i) => i.sizes === sz && png(i.src) === sz)), 'the manifest icons at 192 and 512 are PNG files of the size they claim');
+const touch = (html.match(/<link rel="apple-touch-icon" href="([^"]+)"/) || [])[1];
+ok(!!touch && png(touch) === '180x180', 'the apple-touch-icon is a 180 px PNG');
+const bgs = [...html.matchAll(/^\s*--bg:\s*(#[0-9A-Fa-f]{6})/gm)].map((m) => m[1].toLowerCase());
+const theme = (scheme) => ((html.match(new RegExp(`<meta name="theme-color" media="\\(prefers-color-scheme: ${scheme}\\)" content="([^"]+)"`)) || [])[1] || '').toLowerCase();
+ok(bgs.length >= 2 && bgs[0] !== bgs[1] && theme('light') === bgs[0] && theme('dark') === bgs[1], 'the light and dark theme colours are the page\'s own two background colours');
+ok(!!wm && String(wm.theme_color).toLowerCase() === bgs[0] && String(wm.background_color).toLowerCase() === bgs[0], 'the manifest colours match the light background');
+ok(/<meta name="apple-mobile-web-app-capable" content="yes">/.test(html) && /<meta name="apple-mobile-web-app-title" content="MyWalk">/.test(html) && /<meta name="viewport" content="[^"]*viewport-fit=cover/.test(html), 'the iOS home-screen tags are present and the viewport covers the notch area');
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

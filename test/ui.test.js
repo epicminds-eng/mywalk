@@ -1,5 +1,5 @@
 // UI assertions at 390 and 1194 wide: node test/ui.test.js
-// SHOTS=1 also writes test/shots/ui-<width>.png. ROOT=<dir> tests another copy of the app (a mutant in the scratchpad).
+// SHOTS=1 also writes test/shots/ui-<width>.png and export-<width>.png. ROOT=<dir> tests another copy of the app (a mutant in the scratchpad).
 const fs = require('fs'), path = require('path');
 const { serve, BASE } = require('./serve');
 const { launch, VIEWS } = require('./pw');
@@ -10,27 +10,45 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const VERSION = (html.match(/const VERSION = '(v\d+\.\d\d)'/) || [])[1];
 let fails = 0;
 const ok = (c, msg) => { if (c) console.log('  ok  ', msg); else { fails++; console.log('  FAIL', msg); } };
+const shot = async (page, name) => { if (!process.env.SHOTS) return; await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect && a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))); const dir = path.join(__dirname, 'shots'); fs.mkdirSync(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, name) }); console.log('  shot ', path.join('test', 'shots', name)); };
 
-async function run(width, browser, server) {
-  console.log(`\n== ${width} wide`);
-  const ctx = await browser.newContext(VIEWS[width]), page = await ctx.newPage(), errs = [];
-  // the browser asks for /favicon.ico on its own while the page names no icon; that probe is not the app's request
-  const probe = (u) => /\/favicon\.ico$/.test(u || '');
-  page.on('console', (m) => { if (m.type() === 'error' && !probe((m.location() || {}).url)) errs.push(m.text().slice(0, 200)); });
+// open the app in a fresh context with a 2 mi loop stored, and wait for the first plan
+async function open(browser, server, view, init) {
+  const ctx = await browser.newContext(view), page = await ctx.newPage(), errs = [], away = [];
+  page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
   page.on('pageerror', (e) => errs.push('page error: ' + String(e).slice(0, 200)));
-  const origin = new URL(server.url).origin, away = [];
+  const origin = new URL(server.url).origin;
   page.on('request', (r) => { const u = r.url(); if (!u.startsWith(origin + '/') && !/^(data|blob|about):/.test(u)) away.push(u.slice(0, 120)); });
   await ctx.addInitScript((d) => { try { localStorage.setItem('fogline:plan', JSON.stringify({ v: 4, dist: d })); } catch (e) {} }, TARGET_MI * MI);
+  if (init) await ctx.addInitScript(init);
   await page.goto(server.url, { waitUntil: 'domcontentloaded' });
-
-  const head = await page.evaluate(() => ({ inHead: !!document.head.querySelector('title'), stray: document.body.querySelectorAll('title, meta, link[rel=stylesheet]').length, lang: document.documentElement.lang }));
-  ok(head.inHead && head.stray === 0 && head.lang === 'en', 'the title, meta tags and stylesheet links sit in a proper <head>');
-
   // wait for a condition in the page; give up early once the page has logged an error, since it will not recover
   const until = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await page.evaluate(fn)) return true; if (errs.length) return false; await page.waitForTimeout(250); } return false; };
   const loaded = await until(() => document.querySelector('#loading').hidden, 120000);
-  ok(loaded, 'the street network loads and the loading panel goes away');
   const planned = loaded && await until(() => /^\d+ routes? from /.test(document.querySelector('#rlab').textContent) && document.querySelectorAll('#cards .card').length > 0, 45000);
+  return { ctx, page, errs, away, loaded, planned };
+}
+
+// controls whose tap target is under the page's --tap size. A target is the drawn box or the invisible hit box (marked --hit) around it.
+const smallTargets = () => {
+  const tap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap')) || 0, out = [];
+  for (const e of document.querySelectorAll('button, summary, [role=switch]')) {
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden') continue;
+    let w = r.width, h = r.height, hit = false;
+    for (const p of ['::before', '::after']) { const ps = getComputedStyle(e, p); if (ps.getPropertyValue('--hit').trim() === '1' && ps.content !== 'none') { hit = true; w = Math.max(w, parseFloat(ps.width) || 0); h = Math.max(h, parseFloat(ps.height) || 0); } }
+    if (w < tap - 0.5 || h < tap - 0.5) out.push(`${e.id ? '#' + e.id : e.className || e.tagName} ${Math.round(w)}x${Math.round(h)}`);
+    else if (hit) out.hits = (out.hits || 0) + 1;
+  }
+  return { tap, small: out, hits: out.hits || 0 };
+};
+
+async function run(width, browser, server) {
+  console.log(`\n== ${width} wide`);
+  const { ctx, page, errs, away, loaded, planned } = await open(browser, server, VIEWS[width]);
+
+  const head = await page.evaluate(() => ({ inHead: !!document.head.querySelector('title'), stray: document.body.querySelectorAll('title, meta, link[rel=stylesheet]').length, lang: document.documentElement.lang }));
+  ok(head.inHead && head.stray === 0 && head.lang === 'en', 'the title, meta tags and stylesheet links sit in a proper <head>');
+  ok(loaded, 'the street network loads and the loading panel goes away');
   const dists = planned ? await page.evaluate(() => [...document.querySelectorAll('#cards .card .nums > div:first-child')].map((d) => parseFloat(d.textContent))) : [];
   ok(dists.length >= 2, `a ${TARGET_MI} mi loop from the default start gives at least two routes (got ${dists.length})`);
   ok(dists.length > 0 && dists.every((d) => Math.abs(d - TARGET_MI) <= TARGET_MI * 0.1), `every route card is within 10% of ${TARGET_MI} mi (${dists.join(', ')})`);
@@ -38,12 +56,15 @@ async function run(width, browser, server) {
   const v = await page.evaluate(() => {
     const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(), s = getComputedStyle(e); return { text: e.textContent, x0: r.left, x1: r.right, y0: r.top, y1: r.bottom, w: r.width, shown: s.visibility !== 'hidden' && s.display !== 'none' && r.width > 0 }; };
     const fine = document.querySelector('details.fine'), credit = [...fine.querySelectorAll('a')].find((a) => a.textContent.trim() === 'Fogline');
-    const cv = document.querySelector('#map canvas.maplibregl-canvas');
+    const cv = document.querySelector('#map canvas.maplibregl-canvas'), cs = (e) => getComputedStyle(e);
     return {
       stamp: box(document.querySelector('.brand h1 [data-ver]')), iw: innerWidth, ih: innerHeight, sw: document.documentElement.scrollWidth,
       fine: fine.textContent, credit: credit ? credit.href : '', manUrl: (window.FOG_MANIFEST || {}).url || '',
       attrib: [...document.querySelectorAll('#attrib a')].map((a) => a.textContent.trim()), fineLinks: [...fine.querySelectorAll('a')].map((a) => a.textContent.trim()),
       canvas: cv ? [cv.clientWidth, cv.clientHeight] : null,
+      bounce: cs(document.documentElement).overscrollBehaviorY, bodyH: document.body.getBoundingClientRect().height,
+      selectable: [...document.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().width && (cs(b).userSelect || cs(b).webkitUserSelect) !== 'none').length,
+      coarse: matchMedia('(pointer: coarse)').matches, zin: document.querySelector('#zin').getBoundingClientRect().width,
     };
   });
   ok(!!VERSION, 'index.html holds one VERSION constant');
@@ -55,22 +76,66 @@ async function run(width, browser, server) {
   ok(v.canvas && v.canvas[0] > 0 && v.canvas[1] > 0, 'the map canvas is on the page with a size');
   const fams = await page.evaluate(async () => { await document.fonts.ready; return [...new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/["']/g, '')))]; });
   ok(['Barlow', 'Barlow Condensed', 'Barlow Semi Condensed'].every((f) => fams.includes(f)), `Barlow, Barlow Condensed and Barlow Semi Condensed are loaded (${fams.join(', ') || 'none'})`);
-  ok(away.length === 0, 'the page asks no other host for anything' + (away.length ? ': ' + [...new Set(away)].slice(0, 3).join(' | ') : ''));
 
-  if (process.env.SHOTS) { const dir = path.join(__dirname, 'shots'); fs.mkdirSync(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, `ui-${width}.png`) }); console.log('  shot ', path.join('test', 'shots', `ui-${width}.png`)); }
+  // home-screen behaviour
+  ok(v.bounce === 'none' && Math.abs(v.bodyH - v.ih) <= 1, `the page is exactly one screen tall and does not rubber-band (${Math.round(v.bodyH)} of ${v.ih})`);
+  ok(v.selectable === 0, 'no button can be text-selected' + (v.selectable ? `: ${v.selectable} can` : ''));
+  await shot(page, `ui-${width}.png`);
+
+  // export: open the sheet from the selected route, save the file, read it back
+  let opened = false;
+  if (planned) { await page.click('[data-act="export"]'); opened = await page.waitForSelector('#ex-zip', { timeout: 10000 }).then(() => true, () => false); }
+  ok(opened, 'the export sheet opens from the selected route');
+  const t = await page.evaluate(smallTargets);
+  if (v.coarse) {
+    ok(t.tap >= 44 && t.small.length === 0 && t.hits > 0, `touch: every button on screen and in the export sheet offers a ${t.tap} px target` + (t.small.length ? ': too small ' + t.small.slice(0, 6).join(', ') : ''));
+  } else {
+    ok(t.hits === 0 && v.zin < t.tap, 'mouse: no touch hit boxes are added and the map buttons keep their drawn size');
+  }
+  let zip = null, zname = '';
+  if (opened) {
+    const dl = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#ex-zip')]).then((a) => a[0], () => null);
+    if (dl) { zname = dl.suggestedFilename(); const p = await dl.path(); zip = p ? fs.readFileSync(p) : null; }
+  }
+  const txt = zip ? zip.toString('latin1') : '';
+  ok(zip && zip.slice(0, 2).toString() === 'PK' && /\.zip$/.test(zname), `"Download GPX + TCX" saves a real .zip file (${zname || 'nothing saved'})`);
+  ok(/\.gpx/.test(txt) && /\.tcx/.test(txt) && /-cues\.csv/.test(txt) && txt.includes('<gpx') && txt.includes('<trkpt') && txt.includes('<TrainingCenterDatabase'), 'the saved file holds the route as GPX with track points, a TCX course and the cue sheet');
+  await shot(page, `export-${width}.png`);
+
+  ok(away.length === 0, 'the page asks no other host for anything' + (away.length ? ': ' + [...new Set(away)].slice(0, 3).join(' | ') : ''));
   ok(errs.length === 0, 'no console or page errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
   await ctx.close();
 }
 
+// the share sheet: offered only where the phone can share files, and it is handed a .gpx
+async function share(browser, server) {
+  console.log('\n== share sheet (390 wide, phone stubbed)');
+  const stub = (can) => { window.__shared = null; Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => can && !!(d && d.files && d.files.length) }); Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { const f = d.files[0]; window.__shared = { name: f.name, type: f.type, text: await f.text() }; } }); };
+  const yes = await open(browser, server, VIEWS[390], `(${stub})(true)`);
+  let got = null, msg = '';
+  if (yes.planned) {
+    await yes.page.click('[data-act="export"]');
+    if (await yes.page.waitForSelector('#ex-share', { timeout: 10000 }).then(() => true, () => false)) { await yes.page.click('#ex-share'); await yes.page.waitForFunction(() => window.__shared, null, { timeout: 10000 }).catch(() => {}); got = await yes.page.evaluate(() => window.__shared); msg = await yes.page.evaluate(() => document.querySelector('#ex-msg').textContent); }
+  }
+  ok(got && /\.gpx$/.test(got.name) && got.text.includes('<trkpt') && /share sheet/i.test(msg), 'where the phone can share files, "Share GPX" hands the share sheet a .gpx with the track' + (got ? ` (${got.name})` : ''));
+  await yes.ctx.close();
+  const no = await open(browser, server, VIEWS[390], `(${stub})(false)`);
+  let absent = false;
+  if (no.planned) { await no.page.click('[data-act="export"]'); await no.page.waitForSelector('#ex-zip', { timeout: 10000 }).catch(() => {}); absent = await no.page.evaluate(() => !!document.querySelector('#ex-zip') && !document.querySelector('#ex-share')); }
+  ok(absent, 'where it cannot, the share button is not shown and the download still is');
+  await no.ctx.close();
+}
+
 (async () => {
   const server = await serve(ROOT), browser = await launch();
-  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); } finally { await browser.close(); await server.close(); }
-  const bad = server.hits.filter((h) => h.code !== 200 && h.url !== '/favicon.ico');
+  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); await share(browser, server); } finally { await browser.close(); await server.close(); }
+  const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');
   ok(server.hits.some((h) => h.url.startsWith(BASE + 'd/') && h.code === 200), 'the app fetched its data from d/ under ' + BASE);
   const got = (re) => server.hits.some((h) => h.code === 200 && h.url.startsWith(BASE) && re.test(h.url.slice(BASE.length)));
   ok(got(/^js\/engine\.js$/), 'the routing worker was started from js/engine.js');
   ok(got(/^vendor\/.*maplibre.*\.js$/) && got(/^vendor\/.*\.woff2$/), 'the map library and the fonts were served from vendor/');
-  ok(bad.length === 0, 'every request the app made was answered under ' + BASE + (bad.length ? ': ' + bad.slice(0, 4).map((h) => h.code + ' ' + h.url).join(' | ') : ''));
+  ok(got(/^icons\/.*\.png$/), 'the browser took its icon from icons/');
+  ok(bad.length === 0, 'every request, the icon included, was answered under ' + BASE + (bad.length ? ': ' + bad.slice(0, 4).map((h) => h.code + ' ' + h.url).join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
