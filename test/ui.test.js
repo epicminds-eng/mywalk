@@ -223,6 +223,14 @@ async function startSearch(browser, server, width) {
   ok(c.rows.length > 0 && /16th/i.test(c.rows[0]) && !/no house numbers/i.test(c.hd), '"16th Street" is searched as typed: a numbered street keeps its number');
   const d = await type('7 Leaves');
   ok(d.rows.length > 0 && /^7 Leaves/i.test(d.rows[0]) && !/no house numbers/i.test(d.hd), 'a place whose name begins with a number is found as typed');
+  // punctuation (v1.09): a full stop or a comma is not part of a name, an apostrophe closes up, and a typed coordinate still works
+  for (const q of ['123 market st.', '123 Market St,', '123, Market St.']) { const p = await type(q); ok(p.rows.length > 0 && p.rows.every((r) => /market/i.test(r)) && /no house numbers/i.test(p.hd), `"${q}" finds Market Street (${p.rows.length} rows)`); }
+  const ms = await type('Market St.');
+  ok(ms.rows.length > 0 && ms.rows.every((r) => /market/i.test(r)) && !/no house numbers/i.test(ms.hd), '"Market St." with no house number finds Market Street as an ordinary match');
+  const fw = await type('fishermans wharf');
+  ok(fw.rows.some((r) => /Fisherman.s Wharf/.test(r)), 'a name written with an apostrophe is found when typed without one');
+  const co = await type('37.7955, -122.3937');
+  ok(co.rows.length === 1 && /37\.7955/.test(co.rows[0]), 'a typed latitude and longitude still reads as one map point');
   const e = await type('');
   ok(e.rows.length > 0 && !e.none, 'an empty field still offers the popular starts and no note');
   const typed = '123 Market St'; await type(typed);

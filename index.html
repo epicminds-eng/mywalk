@@ -733,7 +733,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.08'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.09'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -1056,9 +1056,11 @@ function engineProfile() {
 // ------------------------------------------------------------------ gazetteer
 const GAZ = { items: [], towns: [], named: [], ready: false, raw: null };
 const KIND_LABEL = { place: 'Place', peak: 'Summit', cafe: 'Café', station: 'Station', ferry: 'Ferry terminal', view: 'Viewpoint', park: 'Park', road: 'Road' };
+// Punctuation is not part of a place's name for matching: "st." is "st", "Fisherman's" is "fishermans". Apostrophes close up; the rest become spaces.
+const unpunct = (t) => t.replace(/['\u2018\u2019]/g, '').replace(/[.,;:!?"\u201C\u201D()]/g, ' ').replace(/\s+/g, ' ').trim();
 function loadGaz(obj) {
   GAZ.raw = obj; const it = GAZ.items;
-  const add = (kind, name, x, y, w, extra) => it.push({ kind, name, lc: name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), lon: x * 1e-5, lat: y * 1e-5, w, extra });
+  const add = (kind, name, x, y, w, extra) => it.push({ kind, name, lc: unpunct(name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')), lon: x * 1e-5, lat: y * 1e-5, w, extra });
   for (const p of obj.place || []) { add('place', p[0], p[1], p[2], p[3] * 1.1 + Math.log10((p[4] || 0) + 10) * 0.35, p[3]); if (p[3] >= 3) GAZ.towns.push({ name: p[0], lon: p[1] * 1e-5, lat: p[2] * 1e-5, rank: p[3] }); if (p[3] >= 2) GAZ.named.push({ name: p[0], lon: p[1] * 1e-5, lat: p[2] * 1e-5, rank: p[3] }); }
   for (const p of obj.station || []) add('station', p[0], p[1], p[2], 2.6);
   for (const p of obj.ferry || []) add('ferry', p[0], p[1], p[2], 3);
@@ -1079,6 +1081,7 @@ function searchGaz(q, limit) {
   q = q.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const ll = q.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
   if (ll) { let a = +ll[1], b = +ll[2]; if (a < 0) [a, b] = [b, a]; return [{ kind: 'coord', name: `${a.toFixed(4)}, ${b.toFixed(4)}`, lon: b, lat: a }]; }
+  q = unpunct(q); // after the coordinate check above, which needs its dot and comma
   if (!q) return [];
   const toks = q.split(/\s+/), out = [];
   for (const e of GAZ.items) {
@@ -1096,7 +1099,7 @@ function searchGaz(q, limit) {
 // finds nothing and the text begins with a number of its own ("123 Market St", not "16th Street"), search again without the number.
 function searchPlaces(q, limit) {
   const list = searchGaz(q, limit); if (list.length) return { list, stripped: false };
-  const m = q.trim().match(/^\d+\s+(\S.*)$/);
+  const m = unpunct(q).match(/^\d+\s+(\S.*)$/);
   const rest = m ? searchGaz(m[1], limit) : [];
   return { list: rest, stripped: rest.length > 0 };
 }

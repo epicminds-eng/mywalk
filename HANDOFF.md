@@ -1,6 +1,6 @@
 # MyWalk — handoff
 
-**Status:** v1.08 pushed on Chad's approval, 2026-12-19, as the top of a four-commit stack (v1.05 icon, v1.06 start search, v1.07 Home, v1.08 Where I am). Live at https://epicminds-eng.github.io/mywalk/ (public repo epicminds-eng/mywalk, Pages from main / root); `node test/live.test.js` says what is being served. Nothing in v1.05–v1.08 has been tried on a phone yet.
+**Status:** v1.09 committed locally (start search ignores punctuation); live at https://epicminds-eng.github.io/mywalk/ is v1.08 until Chad approves the next push (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served. Nothing from v1.05 on has been reported back from the phone yet.
 
 ## This round (Chad waived one build per push, 2026-12-19)
 Each of the four passes the full gate at its own commit. Only v1.08 reverts cleanly: the others share the start row, the suggestions box, VERSION and this file, so reverting a middle one conflicts and leaves a tree the gate never ran on.
@@ -15,7 +15,7 @@ Each of the four passes the full gate at its own commit. Only v1.08 reverts clea
 
 ## v1.07 Home · v1.06 start search · v1.05 icon
 - Home: `fogline:home` holds a longitude and a latitude only; the field reads "Home"; the start row's button sets, returns, and with two taps forgets; a launch or a return after 30 minutes away (`fogline:seen`) opens on Home as a fresh walk.
-- Search: a no-match note with the pick glyph; a leading all-digit word dropped only when nothing else matched. A road is one stored point, not a door.
+- Search: a no-match note with the pick glyph; a leading all-digit word dropped only when nothing else matched; from v1.09 punctuation is ignored on both sides ("123 market st." finds Market Street, "fishermans wharf" finds Fisherman's Wharf; a typed latitude, longitude still works). A road is one stored point, not a door. Exact-address lookup is skipped for now (Chad).
 - Icon: icons/icon.svg byte for byte; PNGs drawn from it and compared pixel for pixel; "any"; the header keeps the asphalt mark.
 
 ## What's rough
@@ -31,4 +31,4 @@ The location prompt and whether iOS asks again at each launch; the dot, follow a
 index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons). `ONLY=<pass>` runs one UI pass.
 
 ## Next step
-Chad's phone check of v1.08: search, the dot, "Start from my location", then Home. Home's launch rule needs the app closed for half an hour; re-add the app for the icon last, since that clears its storage.
+v1.10 Start walk / End walk (board ask 5): the dot and follow come on at Start, the screen is kept awake with a plain line when it cannot be, and a way back to following after a drag. Then Chad's approval for a push.
