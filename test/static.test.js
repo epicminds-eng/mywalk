@@ -58,6 +58,10 @@ ok(!!wm && wm.name === 'MyWalk' && wm.display === 'standalone', 'the web manifes
 ok(!!wm && [wm.start_url, wm.scope].every((u) => typeof u === 'string' && !/^(\/|https?:)/.test(u)), 'the manifest start and scope are relative');
 const icons = wm && Array.isArray(wm.icons) ? wm.icons : [];
 ok(['192x192', '512x512'].every((sz) => icons.some((i) => i.sizes === sz && png(i.src) === sz)), 'the manifest icons at 192 and 512 are PNG files of the size they claim');
+// the drawing reaches past the 80% safe circle, so a launcher that crops "maskable" icons would cut into it
+ok(icons.length > 0 && icons.every((i) => !/maskable/.test(String(i.purpose || ''))), 'no manifest icon is declared maskable');
+const fav = (html.match(/<link rel="icon"[^>]*href="([^"]+)"/) || [])[1];
+ok(has('icons/icon.svg') && !!fav && icons.some((i) => i.src === fav) && !!png(fav), 'the favicon is one of the manifest\'s PNGs and the source drawing icons/icon.svg is in the repo');
 const touch = (html.match(/<link rel="apple-touch-icon" href="([^"]+)"/) || [])[1];
 ok(!!touch && png(touch) === '180x180', 'the apple-touch-icon is a 180 px PNG');
 const bgs = [...html.matchAll(/^\s*--bg:\s*(#[0-9A-Fa-f]{6})/gm)].map((m) => m[1].toLowerCase());

@@ -716,7 +716,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.04'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.05'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },

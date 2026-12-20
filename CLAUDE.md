@@ -10,7 +10,8 @@ Bay Area walking route planner. Personal tool, its own look (Barlow type, the as
 - One step is one verified commit. The version lives in one constant (`VERSION` in index.html), shows beside the title at every width and in the "About the map data" fine print, and goes up by one per commit that changes the app. Never a commit hash.
 - Every URL is relative, so the app works under `/mywalk/`.
 - Tests live in `test/` (not `tests/`). Assertions live in files in the repo, never only in a live browser.
-- Gate for every step, in one && chain ending in the commit: `node --check` on every JS file and each script pulled out of index.html · `node test/mkgraph.js && node test/engine.test.js` · `node test/real.test.js` · `node test/ui.test.js` (Playwright at 390 and 1194, from the local server in test/serve.js) · HANDOFF.md under 40 lines.
+- Gate for every step, in one && chain ending in the commit: `node --check` on every JS file and each script pulled out of index.html · `node test/mkgraph.js && node test/engine.test.js` · `node test/real.test.js` · `node test/icons.test.js` · `node test/ui.test.js` (Playwright at 390, 440 and 1194, from the local server in test/serve.js) · HANDOFF.md under 40 lines.
+- The app icon's source is icons/icon.svg, copied byte for byte from Chad's file. The three PNGs are only ever written by `node test/make-icons.js`. The header and loading panel keep the asphalt-and-stripe mark.
 - Screenshots only with `SHOTS=1`; they land in test/shots/ (ignored by git) and are Read before anything is called looked at.
 - Each new assertion is shown red under a mutation, then green. Mutants are built in the session scratchpad and served with `ROOT=<dir>`; never in the repo.
 - A spec threshold that goes red is reported with its numbers. Do not tune the engine or loosen the threshold to pass it.
