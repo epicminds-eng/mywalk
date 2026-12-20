@@ -503,7 +503,15 @@ details.fine p { margin: 6px 0 0; }
 /* ------------------------------------------------------------------ home-screen app (v1.02) */
 /* Spacing for rules added from here on comes from this scale, lifted from values the page already uses. */
 :root { --s1: 6px; --s2: 8px; --s3: 12px; --s4: 16px; --tap: 44px; }
-@supports (height: 100dvh) { html, body { height: 100dvh; } }
+/* Only the root takes the screen height. The root is padded by the top safe-area inset, so a body that was also a full screen tall
+   made the page one inset too tall and let it scroll under the status bar (v1.03). The body stays height: 100% of what is left. */
+@supports (height: 100dvh) { html { height: 100dvh; } }
+/* Nothing inside the app may make the page wider or taller than the screen: an overlay that passes an edge is cut off there, never scrolled to (v1.04). */
+#app { overflow: hidden; overflow: clip; }
+/* The map's tap menu is centred on its point by a transform. The shared "drop" entrance replaced that transform, so the menu began half its
+   width to the right, past the screen edge on any tap right of centre, and widened the page while it slid in (v1.03). Its own entrance keeps the shift. */
+@keyframes ctxdrop { from { opacity: 0; transform: translate(-50%, var(--s1)); } }
+#ctx { animation-name: ctxdrop; }
 html, body { overscroll-behavior: none; }
 button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* on a phone the sheet pads itself above the home indicator, so the page must not pad a second time */
@@ -708,7 +716,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.03'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.04'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -1676,7 +1684,9 @@ function openCtx(ev) {
   const items = [['start', 'Start here', 'S', '']];
   if (state.start) { if (state.vias.filter(Boolean).length < 4) items.push(['new', 'Walk through here', '+', ' via']); if (state.shape === 'oneway') items.push(['end', 'Finish here', 'E', ' end']); }
   c.innerHTML = `<div class="where">${esc(labelFor(lng, lat, ''))}</div>` + items.map(([slot, txt, tag, cls]) => `<button type="button" data-slot="${slot}"><span class="pin${cls}">${tag}</span>${txt}</button>`).join('');
-  c.style.left = clamp(ev.point.x, 90, $('#mapwrap').clientWidth - 90) + 'px'; c.style.top = Math.min(ev.point.y, $('#mapwrap').clientHeight - 150) + 'px'; c.hidden = false;
+  // the menu is centred on the tap, so keep half its real width (plus a margin) inside the map; a fixed 90 let it pass the screen edge and widen the page (v1.03)
+  c.hidden = false; const half = c.offsetWidth / 2 + 8, mw = $('#mapwrap').clientWidth;
+  c.style.left = clamp(ev.point.x, half, Math.max(half, mw - half)) + 'px'; c.style.top = Math.min(ev.point.y, $('#mapwrap').clientHeight - 150) + 'px';
   c.onclick = (e2) => { const b = e2.target.closest('button'); if (!b) return; closeCtx(); setSlot(b.dataset.slot, lng, lat); };
 }
 function closeCtx() { $('#ctx').hidden = true; }

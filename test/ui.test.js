@@ -13,8 +13,9 @@ const ok = (c, msg) => { if (c) console.log('  ok  ', msg); else { fails++; cons
 const shot = async (page, name) => { if (!process.env.SHOTS) return; await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect && a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))); const dir = path.join(__dirname, 'shots'); fs.mkdirSync(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, name) }); console.log('  shot ', path.join('test', 'shots', name)); };
 
 // open the app in a fresh context with a 2 mi loop stored, and wait for the first plan
-async function open(browser, server, view, init) {
+async function open(browser, server, view, init, before) {
   const ctx = await browser.newContext(view), page = await ctx.newPage(), errs = [], away = [];
+  if (before) await before(ctx, page);
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
   page.on('pageerror', (e) => errs.push('page error: ' + String(e).slice(0, 200)));
   const origin = new URL(server.url).origin;
@@ -126,6 +127,69 @@ async function share(browser, server) {
   await no.ctx.close();
 }
 
+// safe areas: the phone layout with the insets an installed iPhone app reports (status bar on top, home indicator below).
+// Chromium is told the insets through its own safe-area override; if it refuses, nothing here is tested and the run fails.
+async function safeAreas(browser, server, width, INSET) {
+  console.log(`\n== safe areas (${width} wide, ${INSET.top} px top and ${INSET.bottom} px bottom insets)`);
+  const overlays = ['#mapctl', '#attrib', '#layers', '#toast', '#fly', '#coach'];
+  const measure = async (inset) => {
+    let set = !inset;
+    const o = await open(browser, server, VIEWS[width], null, inset ? async (ctx, page) => { const cdp = await ctx.newCDPSession(page); set = await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: inset }).then(() => true, () => false); } : null);
+    const m = o.loaded ? await o.page.evaluate(async (sel) => {
+      const tops = {}; for (const s of sel) { const e = document.querySelector(s), was = e.hidden; e.hidden = false; for (const an of e.getAnimations()) an.finish(); /* measure at rest, not mid-entrance */ tops[s] = Math.round(e.getBoundingClientRect().top); e.hidden = was; }
+      const de = document.documentElement, app = document.querySelector('#app').getBoundingClientRect(), panel = document.querySelector('#panel'), pr = panel.getBoundingClientRect();
+      const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;padding-top:env(safe-area-inset-top,0px)'; document.body.appendChild(probe); const seen = parseFloat(getComputedStyle(probe).paddingTop); probe.remove();
+      window.scrollTo(0, 999); document.scrollingElement.scrollTop = 999; await new Promise((r) => setTimeout(r, 200)); const scrolled = Math.max(scrollY, document.scrollingElement.scrollTop); window.scrollTo(0, 0); document.scrollingElement.scrollTop = 0;
+      return { tops, seen, sh: de.scrollHeight, ch: de.clientHeight, ih: innerHeight, scrolled, appTop: Math.round(app.top), appBottom: Math.round(app.bottom), panelBottom: Math.round(pr.bottom), panelPad: parseFloat(getComputedStyle(panel).paddingBottom) };
+    }, overlays) : null;
+    await o.ctx.close(); return { set, m };
+  };
+  const flat = await measure(null), inset = await measure(INSET);
+  const a = flat.m, b = inset.m;
+  // an environment guard: it says the browser honoured the override. No change to the page can make it fail, so it has no mutant.
+  ok(inset.set && !!b && b.seen === INSET.top, `the browser reports a ${INSET.top} px top inset to the page` + (inset.set ? '' : ': the safe-area override was refused, nothing below is meaningful'));
+  if (!a || !b) { ok(false, 'the page loaded with and without insets'); return; }
+  ok(b.sh <= b.ch && b.scrolled === 0, `with insets the page is one screen tall and cannot be scrolled (${b.sh} tall in ${b.ch}, scrolls ${b.scrolled})`);
+  ok(b.appTop === INSET.top && b.appBottom === b.ih && b.panelBottom === b.ih, `the app starts under the status bar and ends at the bottom of the screen (${b.appTop} to ${b.appBottom} of ${b.ih})`);
+  const moved = overlays.map((s) => `${s} ${a.tops[s]}→${b.tops[s]}`);
+  ok(overlays.every((s) => b.tops[s] - a.tops[s] === INSET.top), `map controls, attribution, layers, toast, flyover bar and coach each move down by the inset exactly once (${moved.join(', ')})`);
+  ok(b.panelPad >= INSET.bottom && a.panelPad === 0, `the sheet pads itself above the home indicator (${b.panelPad} px) and not when there is none`);
+}
+
+// page width on the phone: whatever is tapped, the page stays exactly as wide as the screen and nothing in the panel passes its edge.
+// The map's tap menu is the known way to break it: centred on the tap, it used to run past the right edge and widen the whole page.
+async function pageWidth(browser, server, width) {
+  const W = VIEWS[width].viewport.width;
+  console.log(`\n== page width (${W} wide, map tapped near each edge)`);
+  const { ctx, page, planned } = await open(browser, server, VIEWS[width]);
+  const look = () => page.evaluate(() => {
+    const cw = document.documentElement.clientWidth, vv = window.visualViewport, past = [];
+    for (const e of document.querySelectorAll('#panel *')) { const r = e.getBoundingClientRect(); if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden') continue; let clipped = false; for (let a = e.parentElement; a && a.id !== 'panel'; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') { clipped = true; break; } if (!clipped && (r.right > cw + 0.5 || r.left < -0.5)) past.push((e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0]) + ' ' + Math.round(r.left) + '..' + Math.round(r.right)); }
+    const m = document.querySelector('#ctx'), mr = m.getBoundingClientRect(), pr = document.querySelector('#panel').getBoundingClientRect();
+    return { inner: innerWidth, cw, sw: document.documentElement.scrollWidth, scale: vv.scale, vw: Math.round(vv.width), past, menu: m.hidden ? null : [Math.round(mr.left), Math.round(mr.right)], panel: [Math.round(pr.left), Math.round(pr.right)], sx: Math.round(Math.max(scrollX, document.scrollingElement.scrollLeft)) };
+  });
+  const seen = [];
+  if (planned) {
+    if (await page.$('#coach:not([hidden])')) await page.tap('#coach-ok');
+    seen.push(['at launch', await look()]);
+    for (const x of [Math.round(W * 0.77), 24]) { // right of centre but clear of the map buttons, then hard against the left edge
+      await page.tap('#map', { position: { x, y: 220 } }); await page.waitForSelector('#ctx:not([hidden])', { timeout: 5000 }).catch(() => {});
+      seen.push([`menu open at x=${x}`, await look()]);
+      if (x > W / 2) await shot(page, `menu-${width}.png`);
+      await page.evaluate(() => { document.querySelector('#ctx').hidden = true; }); seen.push([`menu closed after x=${x}`, await look()]);
+    }
+  }
+  const bad = (f) => seen.filter(([, s]) => f(s)).map(([n, s]) => `${n}: inner ${s.inner}, page ${s.sw}, panel ${s.panel.join('..')}, menu ${s.menu ? s.menu.join('..') : 'closed'}`);
+  ok(seen.length === 5 && seen.filter(([, s]) => s.menu).length === 2, `the map's tap menu opened at both edges (${seen.filter(([, s]) => s.menu).length} of 2)`);
+  let b = bad((s) => s.inner !== W || s.cw !== W || s.sw !== W || s.vw !== W || s.scale !== 1 || s.sx !== 0);
+  ok(seen.length > 0 && b.length === 0, `the page stays exactly ${W} px wide, unzoomed and unscrolled, in every state` + (b.length ? ': ' + b.join(' | ') : ''));
+  b = bad((s) => s.menu && (s.menu[0] < 0 || s.menu[1] > W));
+  ok(seen.length > 0 && b.length === 0, 'the tap menu sits wholly on the screen' + (b.length ? ': ' + b.join(' | ') : ''));
+  b = seen.filter(([, s]) => s.past.length || s.panel[0] !== 0 || s.panel[1] !== W).map(([n, s]) => `${n}: panel ${s.panel.join('..')} ${s.past.slice(0, 4).join(', ')}`);
+  ok(seen.length > 0 && b.length === 0, 'the panel spans the screen and no child of it passes either edge' + (b.length ? ': ' + b.join(' | ') : ''));
+  await ctx.close();
+}
+
 // the classics, opened one by one in the page itself: each becomes a route close to the miles its own row promises
 async function classics(browser, server) {
   console.log('\n== classics (390 wide)');
@@ -154,7 +218,7 @@ async function classics(browser, server) {
 
 (async () => {
   const server = await serve(ROOT), browser = await launch();
-  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); await share(browser, server); await classics(browser, server); } finally { await browser.close(); await server.close(); }
+  try { for (const w of Object.keys(VIEWS)) await run(+w, browser, server); await share(browser, server); /* both phone sizes: the 390 reference and the 440 phone in use; inset sizes are fixtures for each */ await safeAreas(browser, server, 390, { top: 59, bottom: 34, left: 0, right: 0 }); await safeAreas(browser, server, 440, { top: 62, bottom: 34, left: 0, right: 0 }); await pageWidth(browser, server, 390); await pageWidth(browser, server, 440); await classics(browser, server); } finally { await browser.close(); await server.close(); }
   const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');
   ok(server.hits.some((h) => h.url.startsWith(BASE + 'd/') && h.code === 200), 'the app fetched its data from d/ under ' + BASE);
