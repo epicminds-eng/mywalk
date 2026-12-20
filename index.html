@@ -516,6 +516,9 @@ details.fine p { margin: 6px 0 0; }
 .sugg .none { padding: var(--s2) var(--s3); }
 .sugg .none span { white-space: normal; overflow: visible; } /* rows in this box are one clipped line; the note is a sentence and must wrap */
 .sugg .none svg { vertical-align: -0.2em; margin: 0; }
+/* ------------------------------------------------------------------ Home (v1.07): the start row's home button says its state by colour alone */
+.stop .x.home[data-state="away"] { color: var(--ink2); }
+.stop .x.home[data-state="here"] { color: var(--accent); }
 html, body { overscroll-behavior: none; }
 button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* on a phone the sheet pads itself above the home indicator, so the page must not pad a second time */
@@ -664,6 +667,8 @@ button, summary, label, .seg, .tabs, .grab, #mapctl { -webkit-user-select: none;
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
     <symbol id="i-pick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 12.5l8-7.5 8 7.5"/><circle cx="12" cy="16.5" r="2.5"/></symbol>
+    <symbol id="i-home0" viewBox="0 0 24 24"><path d="M4 12.5l8-7.5 8 7.5"/></symbol>
     <symbol id="i-bridge" viewBox="0 0 24 24"><path d="M2 17h20M5 17V6M19 17V6M5 7c3 7 11 7 14 0M9 17v-5.5M12 17v-4.5M15 17v-5.5"/></symbol>
     <symbol id="i-ferry" viewBox="0 0 24 24"><path d="M3 18c2 2 4 2 6 0 2 2 4 2 6 0 2 2 4 2 6 0M5 15l-1-4h16l-1 4M8 11V7h8v4M12 7V4"/></symbol>
     <symbol id="i-hill" viewBox="0 0 24 24"><path d="M2 19l7-12 4 7 2-3 7 8z"/></symbol>
@@ -720,10 +725,11 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MI = 1609.344, FT = 0.3048;
-const VERSION = 'v1.06'; // the one place the version lives; shown beside the title and in the About fine print
+const VERSION = 'v1.07'; // the one place the version lives; shown beside the title and in the About fine print
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+  del(k) { try { localStorage.removeItem(k); return true; } catch (e) { return false; } },
 };
 
 // ------------------------------------------------------------------ state
@@ -756,7 +762,7 @@ const live = { routes: [], sel: 0, planning: false, ready: false, seed: 0, edite
 let saveT = 0;
 function persist() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => { const o = {}; for (const k of Object.keys(DEF)) o[k] = state[k]; store.set('fogline:plan', o); }, 300);
+  saveT = setTimeout(() => { const o = {}; for (const k of Object.keys(DEF)) o[k] = state[k]; store.set('fogline:plan', o); markSeen(); }, 300);
 }
 const fmt = {
   dist(m, d) { const v = state.units === 'mi' ? m / MI : m / 1000; return v.toFixed(d === undefined ? (v < 100 ? 1 : 0) : d); },
@@ -1108,12 +1114,53 @@ function defaultStarts() {
   }).filter(Boolean);
 }
 
+// ------------------------------------------------------------------ Home
+// One place, kept in this browser's storage and nowhere else: a longitude and a latitude, never a name or an address.
+const HOME_KEY = 'fogline:home', SEEN_KEY = 'fogline:seen', HOME_LABEL = 'Home', AWAY_MS = 30 * 60 * 1000, AT_HOME_M = 30;
+function getHome() { const h = store.get(HOME_KEY, null); return h && Number.isFinite(h.lon) && Number.isFinite(h.lat) ? { lon: h.lon, lat: h.lat } : null; }
+function metresApart(a, b) { return Math.hypot((a.lon - b.lon) * 111320 * Math.cos(b.lat * Math.PI / 180), (a.lat - b.lat) * 110540); }
+function atHome() { const h = getHome(); return !!(h && state.start && metresApart(h, state.start) <= AT_HOME_M); }
+function homeState() { return !getHome() ? 'none' : atHome() ? 'here' : 'away'; }
+const HOME_TITLE = { none: 'Set this start as Home', away: 'Start from Home', here: 'This start is Home. Tap twice to forget it' };
+function homeBtn() { const st = homeState(); return `<button type="button" class="x home" data-home data-state="${st}" title="${HOME_TITLE[st]}" aria-label="${HOME_TITLE[st]}">${ic(st === 'none' ? 'home0' : 'home')}</button>`; }
+// The app counts as in use whenever a plan is saved or the page is put away. That stamp decides whether a launch opens on Home.
+function markSeen() { store.set(SEEN_KEY, Date.now()); }
+function awayLong() { const t = +store.get(SEEN_KEY, 0) || 0; return !t || Date.now() - t >= AWAY_MS; }
+// Start a fresh walk from Home. Old stops and a one-way finish belong to the last walk, so they go. False when no Home is set or it is off this map.
+async function openOnHome() {
+  const h = getHome(); if (!h) return false;
+  const p = await snapTo(h.lon, h.lat, 2500);
+  if (!p) { toast('Home is not near any street on this map, so this walk starts where the last one did.', 5200); return false; }
+  state.start = { v: p.v, lon: p.lon, lat: p.lat, label: HOME_LABEL }; state.vias = []; state.end = null; if (state.shape === 'oneway') state.shape = 'loop';
+  return true;
+}
+// iOS can bring the app back without reloading it: apply the same rule when the page becomes visible again
+async function resumed() {
+  if (!live.ready) return;
+  const away = awayLong(); markSeen();
+  if (away && await openOnHome()) { renderStops(); renderTarget(); drawMarkers(); persist(); schedulePlan(0); }
+}
+let homeArmed = 0;
+async function homeTap() {
+  const st = homeState();
+  if (st === 'none') {
+    if (!state.start) return;
+    if (!store.set(HOME_KEY, { lon: state.start.lon, lat: state.start.lat })) return toast('Home could not be saved on this phone.');
+    state.start.label = HOME_LABEL; renderStops(); persist(); return toast('Home set. Kept on this phone only.');
+  }
+  if (st === 'away') { const h = getHome(); homeArmed = 0; return setSlot('start', h.lon, h.lat, HOME_LABEL); }
+  // at Home, forgetting takes two taps close together, so one stray tap at launch cannot lose it
+  if (!homeArmed || Date.now() - homeArmed > 4000) { homeArmed = Date.now(); return toast('This start is Home. Tap again to forget it.', 4000); }
+  homeArmed = 0; store.del(HOME_KEY);
+  state.start.label = labelFor(state.start.lon, state.start.lat, ''); renderStops(); persist(); toast('Home forgotten.');
+}
+
 // ------------------------------------------------------------------ stops UI
 let sugg = null;   // {slot, list, idx}
 function slotGet(slot) { return slot === 'start' ? state.start : slot === 'end' ? state.end : state.vias[+slot.slice(1)]; }
 function renderStops() {
   const rows = [];
-  const row = (slot, cls, tag, val, ph, removable) => `<div class="stop" data-slot="${slot}"><span class="pin ${cls}">${tag}</span><input type="text" id="in-${slot}" value="${esc(val ? val.label : '')}" placeholder="${ph}" autocomplete="off" spellcheck="false" aria-label="${ph}"><button type="button" class="x" data-pick="${slot}" title="Pick on the map" aria-pressed="${live.pick === slot}">${ic('pick')}</button>${removable ? `<button type="button" class="x" data-rm="${slot}" title="Remove">${ic('x')}</button>` : ''}</div>`;
+  const row = (slot, cls, tag, val, ph, removable) => `<div class="stop" data-slot="${slot}"><span class="pin ${cls}">${tag}</span><input type="text" id="in-${slot}" value="${esc(val ? val.label : '')}" placeholder="${ph}" autocomplete="off" spellcheck="false" aria-label="${ph}">${slot === 'start' ? homeBtn() : ''}<button type="button" class="x" data-pick="${slot}" title="Pick on the map" aria-pressed="${live.pick === slot}">${ic('pick')}</button>${removable ? `<button type="button" class="x" data-rm="${slot}" title="Remove">${ic('x')}</button>` : ''}</div>`;
   rows.push(row('start', '', 'S', state.start, 'Start: town, landmark, street or station', false));
   state.vias.forEach((v, i) => rows.push(row('v' + i, 'via', i + 1, v, 'Stop: walk through here', true)));
   if (state.shape === 'oneway') rows.push(row('end', 'end', 'E', state.end, 'Finish', false));
@@ -1170,6 +1217,7 @@ function bindStops() {
   });
   host.addEventListener('mousedown', (ev) => { if (ev.target.closest('#sugg')) ev.preventDefault(); });
   host.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-home]')) { homeTap(); return; }
     const sb = ev.target.closest('#sugg button');
     if (sb) { const e = sugg.list[+sb.dataset.i], slot = sugg.slot; closeSugg(); if (document.activeElement) document.activeElement.blur(); setSlot(slot, e.lon, e.lat, e.kind === 'coord' ? null : e.name).then((ok) => { if (ok) map.easeTo({ center: [e.lon, e.lat], duration: 600 }); }); return; }
     const rm = ev.target.closest('[data-rm]');
@@ -2272,6 +2320,8 @@ async function boot() {
   }
   window.addEventListener('hashchange', openFromHash);
   initSheet();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') markSeen(); else resumed(); });
+  window.addEventListener('pagehide', markSeen);
   $('#coach-ok').onclick = () => { ui.hint = true; saveUi(); $('#coach').hidden = true; };
   const need = [MAN.files.graph, MAN.files.dem, MAN.files.pois, MAN.files.base];
   prog.total = need.reduce((a, f) => a + (MAN.sizes[f] || 0), 0);
@@ -2291,9 +2341,13 @@ async function boot() {
     const fix = async (p) => { if (!p) return null; const s = await snapTo(p.lon, p.lat, 2500); return s ? { v: s.v, lon: s.lon, lat: s.lat, label: p.label } : null; };
     state.start = await fix(state.start); state.end = await fix(state.end);
     const vs = []; for (const v of state.vias) { const f = await fix(v); if (f) vs.push(f); } state.vias = vs;
+    // Home on launch: a fresh walk starts from Home, unless a plan was being made here in the last half hour. Read the stamp before renewing it.
+    const away = awayLong(); markSeen();
+    if (away && await openOnHome()) persist(); // saved at once, so a second launch a minute later still finds Home
+    if (state.start && state.start.label === HOME_LABEL && !atHome()) state.start.label = labelFor(state.start.lon, state.start.lat, '');
     if (!state.start) { const s = await snapTo(-122.3937, 37.7955, 2500); state.start = { v: s.v, lon: s.lon, lat: s.lat, label: 'Ferry Building, San Francisco' }; }
     $('#loading').hidden = true;
-    renderStops(); drawMarkers(); renderCards(); streetLabels();
+    renderStops(); renderTarget(); drawMarkers(); renderCards(); streetLabels();
     if (/^#r-/.test(location.hash) && cap.db) openFromHash(); else runPlan();
   } catch (e) { fail(e); }
 }

@@ -1,4 +1,5 @@
 // UI assertions at 390 and 1194 wide: node test/ui.test.js
+// ONLY=home,startSearch runs just the named passes (for a quick look or a mutant; the gate runs them all).
 // SHOTS=1 also writes test/shots/ui-<width>.png and export-<width>.png. ROOT=<dir> tests another copy of the app (a mutant in the scratchpad).
 const fs = require('fs'), path = require('path');
 const { serve, BASE } = require('./serve');
@@ -258,20 +259,107 @@ async function classics(browser, server) {
   await ctx.close();
 }
 
+// A page whose storage is seeded once only: a reload afterwards finds whatever the app itself wrote, the way a relaunch does.
+// A value of { minutesAgo: n } becomes a time stamp n minutes before the page's own clock, so no test names a date.
+async function seeded(browser, server, view, storage, init) {
+  const ctx = await browser.newContext(view), page = await ctx.newPage(), errs = [];
+  page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
+  page.on('pageerror', (e) => errs.push('page error: ' + String(e).slice(0, 200)));
+  await ctx.addInitScript((s) => { try { if (!localStorage.getItem('test:seeded')) { localStorage.setItem('test:seeded', '1'); for (const k of Object.keys(s)) { const v = s[k]; localStorage.setItem(k, JSON.stringify(v && v.minutesAgo !== undefined ? Date.now() - v.minutesAgo * 60000 : v)); } } } catch (e) {} }, storage || {});
+  if (init) await ctx.addInitScript(init);
+  const ready = async () => { const t0 = Date.now(); while (Date.now() - t0 < 120000) { if (await page.evaluate(() => document.querySelector('#loading').hidden && /routes? from |^Your route$/.test(document.querySelector('#rlab').textContent) && document.querySelectorAll('#cards .card').length > 0).catch(() => false)) return true; if (errs.length) return false; await page.waitForTimeout(250); } return false; };
+  await page.goto(server.url, { waitUntil: 'domcontentloaded' });
+  return { ctx, page, errs, ready };
+}
+// what the start row and this browser's storage hold right now
+const look = (page) => page.evaluate(() => {
+  const g = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, b = document.querySelector('[data-home]'), pk = document.querySelector('.stop[data-slot="start"] [data-pick]'), inp = document.querySelector('#in-start');
+  const br = b ? b.getBoundingClientRect() : null, pr = pk.getBoundingClientRect(), card = document.querySelector('#stops').getBoundingClientRect();
+  return { field: inp.value, fieldW: Math.round(inp.getBoundingClientRect().width), btn: b ? b.dataset.state : null, home: g('fogline:home'), plan: g('fogline:plan'), seen: g('fogline:seen'), now: Date.now(), vias: document.querySelectorAll('.stop[data-slot^="v"]').length, shape: (document.querySelector('#shape button[aria-pressed="true"]') || { dataset: {} }).dataset.shape, toast: document.querySelector('#toast').textContent, hash: location.hash, inRow: !!br && br.left >= card.left && br.right <= pr.left + 0.5 && pr.right <= card.right };
+});
+const LANDMARK = { ferry: [-122.3937, 37.7955], alamo: [-122.4346, 37.7764], union: [-122.4075, 37.7880], sea: [-123.2, 37.5] }; // public places only; "sea" is open water, far from any street
+const metres = (p, lon, lat) => (p ? Math.hypot((p.lon - lon) * 111320 * Math.cos(lat * Math.PI / 180), (p.lat - lat) * 110540) : Infinity);
+const spot = (k, label) => ({ v: 0, lon: LANDMARK[k][0], lat: LANDMARK[k][1], label });
+
+// Home (v1.07): one place kept in this browser only; the start row's button sets it, returns to it and, with two taps, forgets it;
+// a launch opens on Home unless a plan was being made in the last half hour. Landmarks stand in for a home throughout.
+async function home(browser, server, width) {
+  console.log(`\n== Home (${width} wide)`);
+  const view = VIEWS[width], tap = async (page) => { if (await page.$('[data-home]')) { await page.click('[data-home]'); await page.waitForTimeout(700); } return look(page); }; // no button: the assertions below say so
+  const elsewhere = (minutesAgo, extra) => Object.assign({ 'fogline:home': { lon: LANDMARK.ferry[0], lat: LANDMARK.ferry[1] }, 'fogline:seen': { minutesAgo }, 'fogline:plan': Object.assign({ v: 4, dist: TARGET_MI * MI, start: spot('alamo', 'Alamo Square'), vias: [spot('union', 'Union Square')] }, extra || {}) });
+
+  // set, then forget
+  let o = await seeded(browser, server, view, { 'fogline:plan': { v: 4, dist: TARGET_MI * MI } });
+  if (!await o.ready()) { ok(false, 'the page planned its first routes'); await o.ctx.close(); return; }
+  const s0 = await look(o.page), hits0 = server.hits.length, s1 = await tap(o.page);
+  ok(s0.btn === 'none' && !s0.home && s0.inRow && s0.fieldW >= 120, `with no Home the button sits in the start row before pick-on-map, and the field keeps ${s0.fieldW} px`);
+  ok(!!s1.home && Object.keys(s1.home).sort().join() === 'lat,lon' && metres(s1.home, ...LANDMARK.ferry) < 250, 'one tap saves Home at the current start as a longitude and a latitude and nothing else');
+  ok(s1.field === 'Home' && s1.btn === 'here' && /this phone only/i.test(s1.toast), 'the field then reads "Home", the button shows the at-Home state, and a sentence says it stays on this phone');
+  ok(server.hits.length === hits0 && s1.hash === '', 'setting Home sends nothing anywhere and puts nothing in the address');
+  await shot(o.page, `home-${width}.png`);
+  const s2 = await tap(o.page), s3 = await tap(o.page);
+  ok(!!s2.home && s2.btn === 'here' && /again/i.test(s2.toast), 'one tap at Home does not forget it; it says to tap again');
+  ok(!s3.home && s3.btn === 'none' && s3.field !== 'Home', `a second tap forgets Home and the field goes back to a place name ("${s3.field}")`);
+  ok(o.errs.length === 0, 'setting and forgetting Home logs no error' + (o.errs.length ? ': ' + o.errs[0] : ''));
+  await o.ctx.close();
+
+  // a plan made less than half an hour ago is kept; the button returns to Home without touching the stops
+  o = await seeded(browser, server, view, elsewhere(29)); await o.ready();
+  const k0 = await look(o.page);
+  ok(k0.field === 'Alamo Square' && k0.vias === 1 && k0.btn === 'away', `launched 29 minutes after the last use, the plan is kept: start "${k0.field}", ${k0.vias} stop`);
+  ok(k0.now - k0.seen < 20000, 'the launch renews the last-used stamp');
+  await o.page.evaluate(() => { localStorage.setItem('fogline:seen', '1'); window.dispatchEvent(new Event('pagehide')); });
+  const k1 = await look(o.page);
+  ok(k1.now - k1.seen < 20000, 'putting the app away renews the stamp too');
+  await o.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await o.page.waitForTimeout(700);
+  ok((await look(o.page)).field === 'Alamo Square', 'coming straight back to the app changes nothing');
+  await o.page.evaluate(() => { localStorage.setItem('fogline:seen', JSON.stringify(Date.now() - 31 * 60000)); document.dispatchEvent(new Event('visibilitychange')); }); await o.page.waitForTimeout(1500);
+  const k2 = await look(o.page);
+  ok(k2.field === 'Home' && k2.vias === 0, 'coming back after 31 minutes without a reload opens on Home as a launch would');
+  await o.ctx.close();
+  o = await seeded(browser, server, view, elsewhere(29)); await o.ready();
+  const k3 = await tap(o.page); await o.ready();
+  ok(k3.field === 'Home' && k3.btn === 'here' && k3.vias === 1 && metres(k3.plan && k3.plan.start, ...LANDMARK.ferry) < 250 && metres(k3.home, ...LANDMARK.ferry) < 1, 'with the start elsewhere the button returns to Home: Home itself is unchanged and the stops stay');
+  await o.ctx.close();
+
+  // a launch after half an hour opens on Home as a fresh walk
+  o = await seeded(browser, server, view, elsewhere(31, { shape: 'oneway', end: spot('union', 'Union Square') })); await o.ready(); await o.page.waitForTimeout(600);
+  const f0 = await look(o.page);
+  ok(f0.field === 'Home' && f0.btn === 'here' && metres(f0.plan && f0.plan.start, ...LANDMARK.ferry) < 250, 'launched 31 minutes after the last use, the walk starts from Home');
+  ok(f0.vias === 0 && f0.shape === 'loop' && f0.plan && !f0.plan.end, 'the last walk\'s stops and one-way finish are cleared');
+  await o.page.reload({ waitUntil: 'domcontentloaded' }); await o.ready();
+  ok((await look(o.page)).field === 'Home', 'a second launch a moment later still starts from Home');
+  ok(o.errs.length === 0, 'opening on Home logs no error' + (o.errs.length ? ': ' + o.errs[0] : ''));
+  await o.ctx.close();
+
+  // a Home that is nowhere near a street, and storage that refuses to save
+  o = await seeded(browser, server, view, Object.assign(elsewhere(31), { 'fogline:home': { lon: LANDMARK.sea[0], lat: LANDMARK.sea[1] } })); await o.ready();
+  const u = await look(o.page);
+  ok(u.field === 'Alamo Square' && /home/i.test(u.toast) && o.errs.length === 0, 'a Home far from any street is left alone with one sentence, and the last start is kept');
+  await o.ctx.close();
+  o = await seeded(browser, server, view, { 'fogline:plan': { v: 4, dist: TARGET_MI * MI } }, () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'fogline:home') throw new Error('storage is full'); return set.call(this, k, v); }; });
+  await o.ready(); const x = await tap(o.page);
+  ok(x.btn === 'none' && !x.home && /could not be saved/i.test(x.toast) && x.field !== 'Home' && o.errs.length === 0, 'when the browser will not save it, Home is not set and one sentence says so');
+  await o.ctx.close();
+}
+
 (async () => {
   const server = await serve(ROOT), browser = await launch();
   // one pass per line, so a build's pass can be added or taken out without touching its neighbours
+  const only = (process.env.ONLY || '').split(',').filter(Boolean), want = (name) => !only.length || only.includes(name);
   try {
-    for (const w of Object.keys(VIEWS)) await run(+w, browser, server);
-    await share(browser, server);
+    if (want('run')) for (const w of Object.keys(VIEWS)) await run(+w, browser, server);
+    if (want('share')) await share(browser, server);
     // both phone sizes: the 390 reference and the 440 phone in use; inset sizes are fixtures for each
-    await safeAreas(browser, server, 390, { top: 59, bottom: 34, left: 0, right: 0 });
-    await safeAreas(browser, server, 440, { top: 62, bottom: 34, left: 0, right: 0 });
-    await pageWidth(browser, server, 390);
-    await pageWidth(browser, server, 440);
-    await classics(browser, server);
-    await startSearch(browser, server, 390);
-    await startSearch(browser, server, 1194);
+    if (want('safeAreas')) await safeAreas(browser, server, 390, { top: 59, bottom: 34, left: 0, right: 0 });
+    if (want('safeAreas')) await safeAreas(browser, server, 440, { top: 62, bottom: 34, left: 0, right: 0 });
+    if (want('pageWidth')) await pageWidth(browser, server, 390);
+    if (want('pageWidth')) await pageWidth(browser, server, 440);
+    if (want('classics')) await classics(browser, server);
+    if (want('startSearch')) await startSearch(browser, server, 390);
+    if (want('startSearch')) await startSearch(browser, server, 1194);
+    if (want('home')) await home(browser, server, 390);
+    if (want('home')) await home(browser, server, 1194);
   } finally { await browser.close(); await server.close(); }
   const bad = server.hits.filter((h) => h.code !== 200);
   console.log('\n== requests');
