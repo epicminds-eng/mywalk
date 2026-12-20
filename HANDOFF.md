@@ -1,6 +1,6 @@
 # MyWalk — handoff
 
-**Status:** v1.08 committed locally, the top of a four-commit stack (v1.05 icon, v1.06 start search, v1.07 Home, v1.08 Where I am). Live at https://epicminds-eng.github.io/mywalk/ is v1.04 until Chad approves one push for the stack (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served.
+**Status:** v1.08 pushed on Chad's approval, 2026-12-19, as the top of a four-commit stack (v1.05 icon, v1.06 start search, v1.07 Home, v1.08 Where I am). Live at https://epicminds-eng.github.io/mywalk/ (public repo epicminds-eng/mywalk, Pages from main / root); `node test/live.test.js` says what is being served. Nothing in v1.05–v1.08 has been tried on a phone yet.
 
 ## This round (Chad waived one build per push, 2026-12-19)
 Each of the four passes the full gate at its own commit. Only v1.08 reverts cleanly: the others share the start row, the suggestions box, VERSION and this file, so reverting a middle one conflicts and leaves a tree the gate never ran on.
@@ -31,4 +31,4 @@ The location prompt and whether iOS asks again at each launch; the dot, follow a
 index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons). `ONLY=<pass>` runs one UI pass.
 
 ## Next step
-Chad approves one push → `node test/live.test.js` → his phone check (Home's launch rule and the icon need a second sitting).
+Chad's phone check of v1.08: search, the dot, "Start from my location", then Home. Home's launch rule needs the app closed for half an hour; re-add the app for the icon last, since that clears its storage.
