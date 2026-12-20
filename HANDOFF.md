@@ -1,6 +1,6 @@
 # MyWalk — handoff
 
-**Status:** v1.10 (Start walk / End walk) and v1.09 (start search ignores punctuation) are committed locally; live at https://epicminds-eng.github.io/mywalk/ is v1.08 until Chad approves the next push (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served. Nothing from v1.05 on has been reported back from the phone yet.
+**Status:** v1.10 (Start walk / End walk) and v1.09 (start search ignores punctuation) are pushed on Chad's approval; https://epicminds-eng.github.io/mywalk/ serves v1.10 once Pages has built it (public repo epicminds-eng/mywalk, Pages from main / root). `node test/live.test.js` says what is being served. Nothing from v1.05 on has been reported back from the phone yet.
 
 ## v1.10 Start walk / End walk (board ask 5; Chad's rulings, the chair's where he had not ruled)
 - One button leads the selected route's pane and swaps in place: Start walk, End walk, "Tap again to end" (two taps within 4 s). The export button keeps its accent; creative wanted it quieted, which is Chad's call.
@@ -32,4 +32,4 @@ Everything in v1.10: the screen staying awake in the installed app (the contrari
 index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, icons, ui, live, make-icons). `ONLY=<pass>` runs one UI pass; `WIDTH=390` with `ONLY=walk` runs it at one width.
 
 ## Next step
-Chad's approval to push v1.09 and v1.10, then `node test/live.test.js`. Phone check: read the iOS version first; start a walk indoors; lock the phone mid-walk and unlock; force-quit and reopen; tap a turn while following; finish a loop.
+Chad's phone check of v1.10: read the iOS version first; start a walk indoors; lock the phone mid-walk and unlock; force-quit and reopen; tap a turn while following; finish a loop.
