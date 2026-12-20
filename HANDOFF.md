@@ -1,6 +1,6 @@
 # MyWalk — handoff
 
-**Status:** v1.04 committed locally: two layout defects found in Chromium, neither seen on the phone. The live site https://epicminds-eng.github.io/mywalk/ is v1.03 until Chad approves the push (public repo epicminds-eng/mywalk, Pages from main / root). Chad's phone bug, a 16/15 page zoom in the installed app, is NOT reproduced and NOT fixed.
+**Status:** v1.04 pushed on Chad's approval, 2026-12-19: two layout defects found in Chromium, neither seen on the phone. Live at https://epicminds-eng.github.io/mywalk/ (public repo epicminds-eng/mywalk, Pages from main / root); `node test/live.test.js` says what is being served. Chad's phone bug, a 16/15 page zoom in the installed app, is NOT reproduced and NOT fixed.
 
 ## Build order (board + Chad, 2026-12-19); version numbers are assigned at commit
 Icon → start search (no-match line + house-number strip) → Where I am (GPS, control in the map buttons) → Start walk / End walk → Home. Each its own number when ready: the zoom fix once reproduced; cross-street search (new worker message); the Golden Gate west sidewalk barred by name. "Follow the route" and "offline" go back to the board.
@@ -31,4 +31,4 @@ Both v1.04 fixes; install, icon mask, safe areas, share sheet, download in the i
 index.html · js/engine.js · vendor/ · icons/ · manifest.webmanifest · d/ (as received) · test/ (serve, pw, syntax, static, mkgraph + engine, real, ui, live, make-icons). Real-network numbers: `node test/real.test.js`, or HANDOFF.md at 32c2647.
 
 ## Next step
-Chad approves the v1.04 push → `node test/live.test.js`. He reports the zoom checks. Then the icon build.
+Chad reports phone checks 1–7 for the zoom and looks at v1.04 on the iPhone. Then the icon build.
